@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Yig'ilishlar — Topshiriqlar nazorati{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Yig'ilishlar</h1>
+  {% if can_manage_meetings(user) %}
+  <a class="btn btn-primary" href="{{ url_for('new_meeting') }}">&#10133; Yangi yig'ilish</a>
+  {% endif %}
+</div>
+{% if not telegram_enabled() %}
+<p class="muted small">Telegram eslatmalari uchun serverda <code>TELEGRAM_BOT_TOKEN</code> sozlanishi kerak (README'ga qarang).</p>
+{% endif %}
+
+<h2>Rejalashtirilgan yig'ilishlar</h2>
+{% if upcoming %}
+<div class="meeting-list">
+  {% for m in upcoming %}
+  <div class="meeting-card big">
+    <div class="meeting-when">
+      <div class="meeting-date">{{ fmt_dt(m.starts_at) }}</div>
+      <div class="muted small">{{ m.duration_min }} daqiqa</div>
+    </div>
+    <div class="meeting-body">
+      <b>{{ m.title }}</b>
+      {% if m.location %}<div class="muted small">&#128205; {{ m.location }}</div>{% endif %}
+      {% if m.description %}<div class="small">{{ m.description }}</div>{% endif %}
+      {% set plist = participants.get(m.id, []) %}
+      <div class="muted small">
+        &#128101; Ishtirokchilar ({{ plist|length }}):
+        {{ plist[:6] | map(attribute='full_name') | join(', ') }}{% if plist|length > 6 %} va yana {{ plist|length - 6 }} kishi{% endif %}
+        {% if user.id in (plist | map(attribute='id') | list) %}<span class="badge st-jarayonda">siz taklif etilgansiz</span>{% endif %}
+      </div>
+      <div class="muted small">Kiritdi: {{ m.creator_name }}</div>
+    </div>
+    {% if can_manage_meetings(user) %}
+    <div class="meeting-actions">
+      <a class="btn btn-sm" href="{{ url_for('edit_meeting', meeting_id=m.id) }}">Tahrirlash</a>
+      <form method="post" action="{{ url_for('delete_meeting', meeting_id=m.id) }}">
+        <button class="btn btn-sm btn-danger" onclick="return confirm('Yig\'ilish bekor qilinsinmi? Ishtirokchilarga xabar yuboriladi.')">Bekor qilish</button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty">Rejalashtirilgan yig'ilishlar yo'q</div>
+{% endif %}
+
+{% if past %}
+<h2>O'tgan yig'ilishlar</h2>
+<div class="table-wrap">
+<table class="task-table">
+  <thead><tr><th>Sana</th><th>Yig'ilish</th><th>Joyi</th><th>Ishtirokchilar</th></tr></thead>
+  <tbody>
+    {% for m in past %}
+    <tr>
+      <td class="dl">{{ fmt_dt(m.starts_at) }}</td>
+      <td><b>{{ m.title }}</b></td>
+      <td>{{ m.location or '—' }}</td>
+      <td>{{ participants.get(m.id, [])|length }} kishi</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}

@@ -2,6 +2,7 @@
 import calendar
 import os
 import sqlite3
+import uuid
 from datetime import datetime, timedelta
 
 from werkzeug.security import generate_password_hash
@@ -16,14 +17,15 @@ CREATE TABLE IF NOT EXISTS departments (
 );
 
 CREATE TABLE IF NOT EXISTS users (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    username      TEXT NOT NULL UNIQUE,
-    password_hash TEXT NOT NULL,
-    full_name     TEXT NOT NULL,
-    role          TEXT NOT NULL CHECK (role IN ('rahbar','orinbosar','boshqarma_boshligi','xodim')),
-    position      TEXT NOT NULL DEFAULT '',
-    department_id INTEGER REFERENCES departments(id),
-    manager_id    INTEGER REFERENCES users(id)
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    username         TEXT NOT NULL UNIQUE,
+    password_hash    TEXT NOT NULL,
+    full_name        TEXT NOT NULL,
+    role             TEXT NOT NULL,
+    position         TEXT NOT NULL DEFAULT '',
+    department_id    INTEGER REFERENCES departments(id),
+    manager_id       INTEGER REFERENCES users(id),
+    telegram_chat_id TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS tasks (
@@ -40,6 +42,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     recurrence   TEXT NOT NULL DEFAULT 'yoq'
                  CHECK (recurrence IN ('yoq','kunlik','haftalik','oylik')),
     parent_id    INTEGER REFERENCES tasks(id),
+    group_id     TEXT,
     progress     INTEGER NOT NULL DEFAULT 0,
     created_at   TEXT NOT NULL,
     completed_at TEXT
@@ -60,6 +63,48 @@ CREATE TABLE IF NOT EXISTS task_history (
     action     TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS attachments (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id     INTEGER NOT NULL REFERENCES tasks(id),
+    user_id     INTEGER NOT NULL REFERENCES users(id),
+    orig_name   TEXT NOT NULL,
+    stored_name TEXT NOT NULL,
+    size        INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pins (
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    task_id    INTEGER NOT NULL REFERENCES tasks(id),
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, task_id)
+);
+
+CREATE TABLE IF NOT EXISTS meetings (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    title        TEXT NOT NULL,
+    description  TEXT NOT NULL DEFAULT '',
+    location     TEXT NOT NULL DEFAULT '',
+    starts_at    TEXT NOT NULL,
+    duration_min INTEGER NOT NULL DEFAULT 60,
+    created_by   INTEGER NOT NULL REFERENCES users(id),
+    created_at   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS meeting_participants (
+    meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    PRIMARY KEY (meeting_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS sent_reminders (
+    kind       TEXT NOT NULL,
+    ref_id     INTEGER NOT NULL,
+    tag        TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (kind, ref_id, tag)
+);
 """
 
 
@@ -67,6 +112,7 @@ def get_db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
     return conn
 
 
@@ -90,11 +136,22 @@ def shift_deadline(deadline_str, recurrence):
     return dt.isoformat(timespec="minutes")
 
 
+def migrate(conn):
+    """Eski bazaga yangi ustunlarni qo'shadi (ma'lumotlar saqlanadi)."""
+    user_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+    if "telegram_chat_id" not in user_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN telegram_chat_id TEXT NOT NULL DEFAULT ''")
+    task_cols = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
+    if "group_id" not in task_cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN group_id TEXT")
+
+
 def init_db():
     """Baza mavjud bo'lmasa, sxema va namunaviy ma'lumotlarni yaratadi."""
     fresh = not os.path.exists(DB_PATH)
     conn = get_db()
     conn.executescript(SCHEMA)
+    migrate(conn)
     if fresh:
         seed(conn)
     conn.commit()
@@ -105,8 +162,8 @@ def seed(conn):
     pw = generate_password_hash("1234")
     today = datetime.now().replace(second=0, microsecond=0)
 
-    def day(offset, hour=18):
-        return (today + timedelta(days=offset)).replace(hour=hour, minute=0).isoformat(timespec="minutes")
+    def day(offset, hour=18, minute=0):
+        return (today + timedelta(days=offset)).replace(hour=hour, minute=minute).isoformat(timespec="minutes")
 
     dep_ids = {}
     for name, desc in [
@@ -129,6 +186,7 @@ def seed(conn):
     rahbar = add_user("rahbar", "Alisher Karimov", "rahbar", "Bosh direktor")
     orin1 = add_user("orinbosar1", "Dilshod Rahimov", "orinbosar", "Birinchi o'rinbosar", manager=rahbar)
     orin2 = add_user("orinbosar2", "Nodira Yusupova", "orinbosar", "Moliya-iqtisod bo'yicha o'rinbosar", manager=rahbar)
+    yordamchi = add_user("yordamchi", "Shahnoza Mirzayeva", "yordamchi", "Rahbar yordamchisi", manager=rahbar)
 
     moliya = dep_ids["Moliya boshqarmasi"]
     kadrlar = dep_ids["Kadrlar boshqarmasi"]
@@ -148,12 +206,12 @@ def seed(conn):
     add_user("zilola", "Zilola Hamidova", "xodim", "Sifat nazorati mutaxassisi", ishlab, ishlab_b)
 
     def add_task(title, desc, by, to, deadline, priority="orta", status="yangi",
-                 recurrence="yoq", parent=None, progress=0):
+                 recurrence="yoq", parent=None, progress=0, group=None):
         cur = conn.execute(
             "INSERT INTO tasks (title, description, assigned_by, assigned_to, deadline, priority,"
-            " status, recurrence, parent_id, progress, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (title, desc, by, to, deadline, priority, status, recurrence, parent, progress, now_iso()),
+            " status, recurrence, parent_id, group_id, progress, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (title, desc, by, to, deadline, priority, status, recurrence, parent, group, progress, now_iso()),
         )
         task_id = cur.lastrowid
         conn.execute(
@@ -196,6 +254,15 @@ def seed(conn):
         orin1, kadrlar_b, day(2), priority="orta", recurrence="haftalik",
     )
 
+    # Guruh topshirig'i: bitta topshiriq bir nechta xodimga
+    grp = uuid.uuid4().hex
+    for uid in (kadrlar_b, it_b, ishlab_b):
+        add_task(
+            "Boshqarma bo'yicha oylik ish rejasini taqdim etish",
+            "Avgust oyi uchun boshqarmangizning ish rejasi tayyorlanib taqdim etilsin.",
+            orin1, uid, day(4, hour=12), priority="orta", group=grp,
+        )
+
     # Oddiy va muddati o'tgan topshiriqlar
     add_task(
         "Yangi xodimlar hujjatlarini rasmiylashtirish",
@@ -207,6 +274,19 @@ def seed(conn):
         "Asosiy vositalar va materiallar inventarizatsiyadan o'tkazilib, dalolatnoma tuzilsin.",
         orin1, ishlab_b, day(-1), priority="shoshilinch",
     )
+
+    # Namunaviy yig'ilish (rahbar yordamchisi kiritadi)
+    cur = conn.execute(
+        "INSERT INTO meetings (title, description, location, starts_at, duration_min, created_by, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ("Haftalik apparat yig'ilishi",
+         "Haftalik natijalar muhokamasi va yangi hafta rejalari. Boshqarma boshliqlari o'z hisobotlari bilan kelishlari so'raladi.",
+         "Majlislar zali, 3-qavat", day(1, hour=10), 90, yordamchi, now_iso()),
+    )
+    meeting_id = cur.lastrowid
+    for uid in (rahbar, orin1, orin2, yordamchi, moliya_b, kadrlar_b, it_b, ishlab_b):
+        conn.execute("INSERT INTO meeting_participants (meeting_id, user_id) VALUES (?, ?)",
+                     (meeting_id, uid))
 
 
 if __name__ == "__main__":

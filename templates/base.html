@@ -23,8 +23,10 @@
       {% if user.role != 'xodim' %}
       <a href="{{ url_for('new_task') }}" class="{{ 'active' if request.endpoint == 'new_task' }}">&#10133; Yangi topshiriq</a>
       {% endif %}
+      <a href="{{ url_for('meetings') }}" class="{{ 'active' if request.endpoint in ('meetings', 'new_meeting', 'edit_meeting') }}">&#128197; Yig'ilishlar</a>
       <a href="{{ url_for('departments') }}" class="{{ 'active' if request.endpoint == 'departments' }}">&#127970; Bo'limlar</a>
       <a href="{{ url_for('reports') }}" class="{{ 'active' if request.endpoint == 'reports' }}">&#128200; Hisobot</a>
+      <a href="{{ url_for('profile') }}" class="{{ 'active' if request.endpoint == 'profile' }}">&#128100; Profil</a>
     </nav>
     <div class="sidebar-footer">
       <div class="me">

@@ -1,7 +1,13 @@
 {% extends "base.html" %}
 {% block title %}Hisobot — Topshiriqlar nazorati{% endblock %}
 {% block content %}
-<h1>Hisobot va statistika</h1>
+<div class="page-head">
+  <h1>Hisobot va statistika</h1>
+  <div class="action-row">
+    <a class="btn" href="{{ url_for('export_report') }}">&#11015; Hisobotni Excel'ga</a>
+    <a class="btn" href="{{ url_for('export_tasks', mode='all') }}">&#11015; Topshiriqlarni Excel'ga</a>
+  </div>
+</div>
 
 <div class="cards">
   <div class="card">

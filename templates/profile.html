@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Profil — Topshiriqlar nazorati{% endblock %}
+{% block content %}
+<h1>Mening profilim</h1>
+
+<div class="form-card">
+  <table class="meta-table">
+    <tr><th>F.I.Sh.</th><td>{{ user.full_name }}</td></tr>
+    <tr><th>Login</th><td>{{ user.username }}</td></tr>
+    <tr><th>Lavozim</th><td>{{ user.position or ROLE_LABEL[user.role] }}</td></tr>
+    <tr><th>Rol</th><td>{{ ROLE_LABEL[user.role] }}</td></tr>
+  </table>
+</div>
+
+<div class="form-card">
+  <h3>&#128241; Telegram eslatmalari</h3>
+  {% if telegram_enabled() %}
+  <p class="muted small">
+    Telegram orqali eslatma olish uchun chat ID'ingizni kiriting:
+    1) Tashkilot botiga <b>/start</b> deb yozing;
+    2) <b>@userinfobot</b> ga yozib o'z ID raqamingizni bilib oling;
+    3) O'sha raqamni quyidagi maydonga kiriting.
+  </p>
+  {% else %}
+  <p class="muted small">Diqqat: serverda <code>TELEGRAM_BOT_TOKEN</code> hali sozlanmagan,
+  shuning uchun xabarlar hozircha yuborilmaydi. Chat ID'ni oldindan kiritib qo'yishingiz mumkin.</p>
+  {% endif %}
+  <form method="post">
+    <input type="hidden" name="form_type" value="telegram">
+    <label>Telegram chat ID
+      <input type="text" name="telegram_chat_id" value="{{ user.telegram_chat_id }}"
+             placeholder="Masalan: 123456789">
+    </label>
+    <button class="btn btn-primary">Saqlash</button>
+  </form>
+</div>
+
+<div class="form-card">
+  <h3>&#128273; Parolni o'zgartirish</h3>
+  <form method="post">
+    <input type="hidden" name="form_type" value="password">
+    <div class="form-row">
+      <label>Joriy parol
+        <input type="password" name="old_password" required>
+      </label>
+      <label>Yangi parol
+        <input type="password" name="new_password" required minlength="4">
+      </label>
+    </div>
+    <button class="btn btn-primary">O'zgartirish</button>
+  </form>
+</div>
+{% endblock %}

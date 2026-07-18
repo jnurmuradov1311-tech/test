@@ -4,9 +4,12 @@
 {% block content %}
 <div class="page-head">
   <h1>{{ title }}</h1>
-  {% if mode == 'given' and user.role != 'xodim' %}
-  <a class="btn btn-primary" href="{{ url_for('new_task') }}">&#10133; Yangi topshiriq</a>
-  {% endif %}
+  <div class="action-row">
+    <a class="btn" href="{{ url_for('export_tasks', mode=mode) }}">&#11015; Excel'ga yuklab olish</a>
+    {% if mode == 'given' and user.role not in ('xodim', 'yordamchi') %}
+    <a class="btn btn-primary" href="{{ url_for('new_task') }}">&#10133; Yangi topshiriq</a>
+    {% endif %}
+  </div>
 </div>
 
 {% set endpoint = 'my_tasks' if mode == 'my' else 'given_tasks' %}

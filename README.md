@@ -16,11 +16,27 @@ Veb-ilova sifatida ishlaydi (Python + Flask + SQLite), o'rnatish juda oddiy.
   (masalan: rahbar → o'rinbosar → boshqarma boshlig'i → xodim). Zanjir topshiriq
   sahifasida to'liq ko'rinib turadi va quyi topshiriq muddati asosiy topshiriq
   muddatidan kech bo'lishi mumkin emas.
+- **Bitta topshiriqni bir nechta xodimga berish** — ijrochilar ro'yxatidan bir
+  nechtasi tanlanadi; har bir ijrochi uchun alohida nazorat yuritiladi va topshiriq
+  sahifasida barcha ijrochilarning holati ko'rinib turadi.
 - **Dedlayn nazorati** — har bir topshiriqda muddat ko'rinib turadi. Tizim avtomatik
-  ravishda «Bugun tugaydi», «Muddat yaqin» va «Muddati o'tgan!» belgilarini qo'yadi,
-  muddati o'tgan topshiriqlar qizil rangda ajratiladi.
+  ravishda «Bugun tugaydi», «Muddat yaqin» va «Muddati o'tgan!» belgilarini qo'yadi.
 - **Davomiy topshiriqlar** — kunlik, haftalik va oylik takrorlanadigan topshiriqlar.
   Topshiriq bajarilgach, tizim keyingi davr uchun yangi nusxani avtomatik yaratadi.
+- **Telegram eslatmalari** — topshiriq berilganda, bajarilganda, tasdiqlanganda /
+  qaytarilganda, izoh yoki fayl qo'shilganda tegishli xodimga Telegram xabar boradi.
+  Bundan tashqari muddatga **1 kun** va **1 soat** qolganda hamda **muddat o'tganda**
+  avtomatik eslatma yuboriladi (sozlash quyida).
+- **Fayl biriktirish** — topshiriqqa hujjat, jadval, rasm va arxivlar (20 MB gacha)
+  biriktiriladi; ijrochi hisobot faylini yuklaydi, rahbar uni ko'rib chiqadi.
+- **Excel'ga eksport** — topshiriqlar ro'yxati va hisobot-statistika bir tugma bilan
+  `.xlsx` faylga yuklab olinadi.
+- **Mahkamlash (pin)** — muhim topshiriqlar bosh sahifaning yuqorisiga mahkamlab
+  qo'yiladi; har bir foydalanuvchining o'z pin ro'yxati bo'ladi.
+- **Yig'ilishlar bo'limi** — rahbar yordamchisi (yoki rahbariyat) yig'ilishlarning
+  qachon va qayerda bo'lishini kiritadi, ishtirokchilarni tanlaydi. Ishtirokchilarga
+  saytda ham, Telegram orqali ham (yaratilganda, o'zgarganda, 1 kun va 1 soat
+  qolganda) xabar boradi. Yig'ilish bekor qilinsa ham ogohlantiriladi.
 - **Ijro nazorati (workflow)** — topshiriq holatlari: Yangi → Jarayonda → Bajarildi →
   rahbar **Tasdiqlaydi** yoki **Qayta ishlashga qaytaradi**. Ijrochi bajarilish
   foizini (progress) yangilab boradi.
@@ -30,10 +46,8 @@ Veb-ilova sifatida ishlaydi (Python + Flask + SQLite), o'rnatish juda oddiy.
 - **Izohlar va tarix** — har bir topshiriq bo'yicha muloqot (izohlar) va barcha
   harakatlar jurnali (kim, qachon, nima qildi).
 - **Hisobot va statistika** — bo'limlar va xodimlar kesimida: jami, bajarilgan,
-  faol, muddati o'tgan topshiriqlar va ijro darajasi (%). Boshqarma boshlig'i faqat
-  o'z bo'limini, xodim faqat o'zini ko'radi.
-- **Bosh sahifa (dashboard)** — shaxsiy ko'rsatkichlar, bugun tugaydigan va muddati
-  o'tgan topshiriqlar, tasdiqlashni kutayotgan ishlar, so'nggi harakatlar lentasi.
+  faol, muddati o'tgan topshiriqlar va ijro darajasi (%).
+- **Profil** — har bir xodim o'z Telegram chat ID'sini kiritadi va parolini o'zgartiradi.
 
 ## O'rnatish va ishga tushirish
 
@@ -47,29 +61,50 @@ So'ng brauzerda oching: **http://localhost:5000**
 Birinchi ishga tushirishda `tasks.db` bazasi namunaviy tashkilot tuzilmasi va
 topshiriqlar bilan avtomatik yaratiladi.
 
+## Telegram eslatmalarini sozlash
+
+1. Telegramda **@BotFather** orqali yangi bot yarating va tokenini oling.
+2. Dasturni token bilan ishga tushiring:
+   ```bash
+   TELEGRAM_BOT_TOKEN=123456:ABC-sizning-tokeningiz python app.py
+   ```
+3. Har bir xodim:
+   - yaratilgan botga **/start** deb yozadi (aks holda bot unga yoza olmaydi);
+   - **@userinfobot** ga yozib o'z chat ID raqamini biladi;
+   - tizimdagi **Profil** sahifasida shu raqamni kiritadi.
+
+Token sozlanmagan bo'lsa dastur odatdagidek ishlayveradi, faqat Telegram
+xabarlari yuborilmaydi. Eslatmalar fonda har daqiqada tekshiriladi va har bir
+bosqich (1 kun, 1 soat, muddat o'tdi) faqat bir marta yuboriladi.
+
 ## Namunaviy hisoblar
 
 Barcha hisoblar uchun parol: **1234**
 
-| Login        | F.I.Sh.           | Rol                                  |
-|--------------|-------------------|--------------------------------------|
-| `rahbar`     | Alisher Karimov   | Rahbar (bosh direktor)               |
-| `orinbosar1` | Dilshod Rahimov   | Birinchi o'rinbosar                  |
-| `orinbosar2` | Nodira Yusupova   | Moliya-iqtisod bo'yicha o'rinbosar   |
-| `moliya_b`   | Jasur Toshmatov   | Moliya boshqarmasi boshlig'i         |
-| `kadrlar_b`  | Gulnora Ismoilova | Kadrlar boshqarmasi boshlig'i        |
-| `it_b`       | Bekzod Olimov     | IT boshqarmasi boshlig'i             |
-| `ishlab_b`   | Rustam Ergashev   | Ishlab chiqarish boshqarmasi boshlig'i |
-| `malika`     | Malika Azimova    | Xodim (Moliya)                       |
-| `sardor`     | Sardor Qodirov    | Xodim (Moliya)                       |
-| `aziz`       | Aziz Nazarov      | Xodim (Kadrlar)                      |
-| `kamola`     | Kamola Sattorova  | Xodim (IT)                           |
-| `timur`      | Timur Yo'ldoshev  | Xodim (IT)                           |
-| `zilola`     | Zilola Hamidova   | Xodim (Ishlab chiqarish)             |
+| Login        | F.I.Sh.            | Rol                                    |
+|--------------|--------------------|----------------------------------------|
+| `rahbar`     | Alisher Karimov    | Rahbar (bosh direktor)                 |
+| `orinbosar1` | Dilshod Rahimov    | Birinchi o'rinbosar                    |
+| `orinbosar2` | Nodira Yusupova    | Moliya-iqtisod bo'yicha o'rinbosar     |
+| `yordamchi`  | Shahnoza Mirzayeva | Rahbar yordamchisi (yig'ilishlar)      |
+| `moliya_b`   | Jasur Toshmatov    | Moliya boshqarmasi boshlig'i           |
+| `kadrlar_b`  | Gulnora Ismoilova  | Kadrlar boshqarmasi boshlig'i          |
+| `it_b`       | Bekzod Olimov      | IT boshqarmasi boshlig'i               |
+| `ishlab_b`   | Rustam Ergashev    | Ishlab chiqarish boshqarmasi boshlig'i |
+| `malika`     | Malika Azimova     | Xodim (Moliya)                         |
+| `sardor`     | Sardor Qodirov     | Xodim (Moliya)                         |
+| `aziz`       | Aziz Nazarov       | Xodim (Kadrlar)                        |
+| `kamola`     | Kamola Sattorova   | Xodim (IT)                             |
+| `timur`      | Timur Yo'ldoshev   | Xodim (IT)                             |
+| `zilola`     | Zilola Hamidova    | Xodim (Ishlab chiqarish)               |
 
 ## Eslatmalar
 
 - Ishlab chiqarish (production) muhitida `SECRET_KEY` muhit o'zgaruvchisini
   albatta o'zgartiring: `SECRET_KEY=maxfiy-kalit python app.py`
 - Bazani noldan boshlash uchun `tasks.db` faylini o'chirib, dasturni qayta
-  ishga tushiring.
+  ishga tushiring. Avvalgi (birinchi) versiyadan yangilanayotgan bo'lsangiz ham
+  shu tavsiya etiladi — yangi «rahbar yordamchisi» roli va namunaviy yig'ilish
+  faqat yangi bazada yaratiladi (mavjud bazaga yangi ustunlar avtomatik qo'shiladi,
+  ma'lumotlar yo'qolmaydi).
+- Biriktirilgan fayllar `uploads/` papkasida saqlanadi.

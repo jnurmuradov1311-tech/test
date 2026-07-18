@@ -22,22 +22,24 @@
     <textarea name="description" rows="4"
               placeholder="Topshiriq mazmuni, talablar va kutilayotgan natija">{{ request.form.get('description', '') }}</textarea>
   </label>
-  <div class="form-row">
-    <label>Ijrochi *
-      <select name="assigned_to" required>
-        <option value="">— Tanlang —</option>
-        {% for c in candidates %}
-        <option value="{{ c.id }}" {{ 'selected' if request.form.get('assigned_to')|int == c.id }}>
-          {{ c.full_name }} — {{ c.position or ROLE_LABEL[c.role] }}{% if c.department_name %} ({{ c.department_name }}){% endif %}
-        </option>
-        {% endfor %}
-      </select>
+  {% set chosen = request.form.getlist('assigned_to') %}
+  <label>Ijrochilar * <span class="muted small">(bir nechtasini tanlash mumkin — har biri uchun alohida nazorat yuritiladi)</span></label>
+  <div class="check-list">
+    {% for c in candidates %}
+    <label class="check-item">
+      <input type="checkbox" name="assigned_to" value="{{ c.id }}"
+             {{ 'checked' if c.id|string in chosen }}>
+      <span>{{ c.full_name }} <span class="muted small">— {{ c.position or ROLE_LABEL[c.role] }}{% if c.department_name %} ({{ c.department_name }}){% endif %}</span></span>
     </label>
+    {% endfor %}
+  </div>
+  <div class="form-row">
     <label>Muddat (dedlayn) *
       <input type="datetime-local" name="deadline" required
              value="{{ request.form.get('deadline', '') }}"
              {% if parent %}max="{{ parent.deadline }}"{% endif %}>
     </label>
+    <div></div>
   </div>
   <div class="form-row">
     <label>Muhimlik darajasi

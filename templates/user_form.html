@@ -24,7 +24,10 @@
   <div class="form-row">
     <label>Rol (ierarxiya darajasi) *
       <select name="role">
-        {% if user.role == 'rahbar' %}<option value="orinbosar">Rahbar o'rinbosari</option>{% endif %}
+        {% if user.role == 'rahbar' %}
+        <option value="orinbosar">Rahbar o'rinbosari</option>
+        <option value="yordamchi">Rahbar yordamchisi</option>
+        {% endif %}
         <option value="boshqarma_boshligi">Boshqarma boshlig'i</option>
         <option value="xodim" selected>Xodim</option>
       </select>
@@ -38,14 +41,20 @@
       </select>
     </label>
   </div>
-  <label>Bevosita rahbari
-    <select name="manager_id">
-      <option value="">— Tanlanmagan —</option>
-      {% for m in managers %}
-      <option value="{{ m.id }}">{{ m.full_name }} — {{ m.position or ROLE_LABEL[m.role] }}</option>
-      {% endfor %}
-    </select>
-  </label>
+  <div class="form-row">
+    <label>Bevosita rahbari
+      <select name="manager_id">
+        <option value="">— Tanlanmagan —</option>
+        {% for m in managers %}
+        <option value="{{ m.id }}">{{ m.full_name }} — {{ m.position or ROLE_LABEL[m.role] }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Telegram chat ID
+      <input type="text" name="telegram_chat_id" placeholder="Ixtiyoriy, keyin profilda kiritsa ham bo'ladi"
+             value="{{ request.form.get('telegram_chat_id', '') }}">
+    </label>
+  </div>
   <div class="form-actions">
     <button type="submit" class="btn btn-primary">Saqlash</button>
     <a class="btn" href="{{ url_for('departments') }}">Bekor qilish</a>

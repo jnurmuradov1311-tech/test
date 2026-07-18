@@ -28,6 +28,34 @@
   </a>
 </div>
 
+{% if pinned %}
+<section>
+  <h2>&#128204; Mahkamlangan topshiriqlar</h2>
+  {{ task_table(pinned, 'my') }}
+</section>
+{% endif %}
+
+{% if meetings %}
+<section>
+  <h2>&#128197; Yaqinlashayotgan yig'ilishlar</h2>
+  <div class="meeting-list">
+    {% for m in meetings %}
+    <div class="meeting-card">
+      <div class="meeting-when">
+        <div class="meeting-date">{{ fmt_dt(m.starts_at) }}</div>
+        <div class="muted small">{{ m.duration_min }} daqiqa</div>
+      </div>
+      <div class="meeting-body">
+        <b>{{ m.title }}</b>
+        {% if m.location %}<div class="muted small">&#128205; {{ m.location }}</div>{% endif %}
+      </div>
+      <a class="btn" href="{{ url_for('meetings') }}">Batafsil</a>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
 <section>
   <h2>Mening navbatdagi topshiriqlarim</h2>
   {{ task_table(my_active[:8], 'my') }}
