@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Bo'limlar — Topshiriqlar nazorati{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Bo'limlar va xodimlar</h1>
+  {% if user.role in ('rahbar', 'orinbosar') %}
+  <a class="btn btn-primary" href="{{ url_for('new_user') }}">&#10133; Xodim qo'shish</a>
+  {% endif %}
+</div>
+
+<section>
+  <h2>Rahbariyat</h2>
+  <div class="table-wrap">
+  <table class="task-table">
+    <thead><tr><th>F.I.Sh.</th><th>Lavozim</th><th>Faol topshiriqlar</th><th>Muddati o'tgan</th></tr></thead>
+    <tbody>
+      {% for u in leadership %}
+      <tr>
+        <td><b>{{ u.full_name }}</b> {% if u.id == user.id %}<span class="badge chain">siz</span>{% endif %}</td>
+        <td>{{ u.position or ROLE_LABEL[u.role] }}</td>
+        <td>{{ stats.get(u.id).active if stats.get(u.id) else 0 }}</td>
+        <td>{% set ov = stats.get(u.id).overdue if stats.get(u.id) else 0 %}
+            {% if ov %}<span class="badge dl-overdue">{{ ov }}</span>{% else %}0{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+{% for d in deps %}
+<section>
+  <h2>{{ d.name }}</h2>
+  {% if d.description %}<p class="muted small">{{ d.description }}</p>{% endif %}
+  {% set members = by_dep.get(d.id, []) %}
+  {% if members %}
+  <div class="table-wrap">
+  <table class="task-table">
+    <thead><tr><th>F.I.Sh.</th><th>Lavozim</th><th>Bevosita rahbari</th><th>Faol topshiriqlar</th><th>Muddati o'tgan</th></tr></thead>
+    <tbody>
+      {% for u in members %}
+      <tr>
+        <td><b>{{ u.full_name }}</b>
+            {% if u.role == 'boshqarma_boshligi' %}<span class="badge st-jarayonda">boshliq</span>{% endif %}
+            {% if u.id == user.id %}<span class="badge chain">siz</span>{% endif %}</td>
+        <td>{{ u.position or ROLE_LABEL[u.role] }}</td>
+        <td>{{ u.manager_name or '—' }}</td>
+        <td>{{ stats.get(u.id).active if stats.get(u.id) else 0 }}</td>
+        <td>{% set ov = stats.get(u.id).overdue if stats.get(u.id) else 0 %}
+            {% if ov %}<span class="badge dl-overdue">{{ ov }}</span>{% else %}0{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <div class="empty">Bu bo'limda hali xodimlar yo'q</div>
+  {% endif %}
+</section>
+{% endfor %}
+
+{% if user.role == 'rahbar' %}
+<section>
+  <h2>Yangi bo'lim qo'shish</h2>
+  <form method="post" action="{{ url_for('new_department') }}" class="form-card">
+    <div class="form-row">
+      <label>Bo'lim nomi *
+        <input type="text" name="name" required placeholder="Masalan: Yuridik bo'lim">
+      </label>
+      <label>Tavsif
+        <input type="text" name="description" placeholder="Bo'lim vazifalari">
+      </label>
+    </div>
+    <button class="btn btn-primary">Qo'shish</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

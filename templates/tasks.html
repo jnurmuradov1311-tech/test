@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "_macros.html" import task_table %}
+{% block title %}{{ title }} — Topshiriqlar nazorati{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ title }}</h1>
+  {% if mode == 'given' and user.role != 'xodim' %}
+  <a class="btn btn-primary" href="{{ url_for('new_task') }}">&#10133; Yangi topshiriq</a>
+  {% endif %}
+</div>
+
+{% set endpoint = 'my_tasks' if mode == 'my' else 'given_tasks' %}
+<div class="filters">
+  <a class="chip {{ 'chip-active' if not status }}" href="{{ url_for(endpoint) }}">Barchasi</a>
+  <a class="chip {{ 'chip-active' if status == 'yangi' }}" href="{{ url_for(endpoint, status='yangi') }}">Yangi</a>
+  <a class="chip {{ 'chip-active' if status == 'jarayonda' }}" href="{{ url_for(endpoint, status='jarayonda') }}">Jarayonda</a>
+  <a class="chip {{ 'chip-active' if status == 'bajarildi' }}" href="{{ url_for(endpoint, status='bajarildi') }}">Bajarildi</a>
+  <a class="chip {{ 'chip-active' if status == 'tasdiqlandi' }}" href="{{ url_for(endpoint, status='tasdiqlandi') }}">Tasdiqlandi</a>
+  <a class="chip {{ 'chip-active' if status == 'qaytarildi' }}" href="{{ url_for(endpoint, status='qaytarildi') }}">Qaytarildi</a>
+  <a class="chip chip-danger {{ 'chip-active' if status == 'muddati_otgan' }}" href="{{ url_for(endpoint, status='muddati_otgan') }}">Muddati o'tgan</a>
+</div>
+
+{{ task_table(tasks, mode) }}
+{% endblock %}

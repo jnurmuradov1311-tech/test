@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "_macros.html" import task_table %}
+{% block title %}Bosh sahifa — Topshiriqlar nazorati{% endblock %}
+{% block content %}
+<h1>Xush kelibsiz, {{ user.full_name }}!</h1>
+<p class="muted">{{ user.position or ROLE_LABEL[user.role] }}</p>
+
+<div class="cards">
+  <a class="card" href="{{ url_for('my_tasks') }}">
+    <div class="card-num">{{ my_active|length }}</div>
+    <div class="card-label">Faol topshiriqlarim</div>
+  </a>
+  <a class="card {{ 'card-warn' if my_today }}" href="{{ url_for('my_tasks') }}">
+    <div class="card-num">{{ my_today|length }}</div>
+    <div class="card-label">Bugun muddati tugaydi</div>
+  </a>
+  <a class="card {{ 'card-danger' if my_overdue }}" href="{{ url_for('my_tasks', status='muddati_otgan') }}">
+    <div class="card-num">{{ my_overdue|length }}</div>
+    <div class="card-label">Muddati o'tgan</div>
+  </a>
+  <a class="card" href="{{ url_for('given_tasks') }}">
+    <div class="card-num">{{ given_active }}</div>
+    <div class="card-label">Men bergan faol topshiriqlar</div>
+  </a>
+  <a class="card {{ 'card-info' if awaiting }}" href="{{ url_for('given_tasks', status='bajarildi') }}">
+    <div class="card-num">{{ awaiting|length }}</div>
+    <div class="card-label">Tasdiqlashimni kutmoqda</div>
+  </a>
+</div>
+
+<section>
+  <h2>Mening navbatdagi topshiriqlarim</h2>
+  {{ task_table(my_active[:8], 'my') }}
+</section>
+
+{% if awaiting %}
+<section>
+  <h2>Tasdiqlash uchun kelgan ishlar</h2>
+  {{ task_table(awaiting, 'given') }}
+</section>
+{% endif %}
+
+<section>
+  <h2>So'nggi harakatlar</h2>
+  {% if recent_history %}
+  <ul class="timeline">
+    {% for h in recent_history %}
+    <li>
+      <span class="muted small">{{ fmt_dt(h.created_at) }}</span>
+      <b>{{ h.full_name }}</b> — {{ h.action }}
+      <a class="task-link" href="{{ url_for('task_detail', task_id=h.task_id) }}">«{{ h.title }}»</a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="empty">Hozircha harakatlar yo'q</div>
+  {% endif %}
+</section>
+{% endblock %}

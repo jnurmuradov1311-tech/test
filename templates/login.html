@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kirish — Topshiriqlar nazorati</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="login-body">
+  <div class="login-card">
+    <div class="login-head">
+      <span class="brand-icon big">&#9745;</span>
+      <h1>Topshiriqlar nazorati</h1>
+      <p>Rahbariyat uchun kunlik topshiriqlarni berish va nazorat qilish tizimi</p>
+    </div>
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}
+        <div class="flash flash-{{ category }}">{{ message }}</div>
+      {% endfor %}
+    {% endwith %}
+    <form method="post">
+      <label>Login
+        <input type="text" name="username" required autofocus>
+      </label>
+      <label>Parol
+        <input type="password" name="password" required>
+      </label>
+      <button type="submit" class="btn btn-primary btn-block">Kirish</button>
+    </form>
+    <div class="login-hint">
+      Namunaviy hisoblar (parol: <b>1234</b>): <code>rahbar</code>,
+      <code>orinbosar1</code>, <code>moliya_b</code>, <code>it_b</code>, <code>malika</code>, <code>kamola</code>
+    </div>
+  </div>
+</body>
+</html>
