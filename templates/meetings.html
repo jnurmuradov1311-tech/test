@@ -3,9 +3,12 @@
 {% block content %}
 <div class="page-head">
   <h1>Yig'ilishlar</h1>
-  {% if can_manage_meetings(user) %}
-  <a class="btn btn-primary" href="{{ url_for('new_meeting') }}">&#10133; Yangi yig'ilish</a>
-  {% endif %}
+  <div class="action-row">
+    <a class="btn" href="{{ url_for('export_ics') }}" title="Google Calendar / Outlook uchun">&#128197; Kalendarga (.ics)</a>
+    {% if can_manage_meetings(user) %}
+    <a class="btn btn-primary" href="{{ url_for('new_meeting') }}">&#10133; Yangi yig'ilish</a>
+    {% endif %}
+  </div>
 </div>
 {% if not telegram_enabled() %}
 <p class="muted small">Telegram eslatmalari uchun serverda <code>TELEGRAM_BOT_TOKEN</code> sozlanishi kerak (README'ga qarang).</p>

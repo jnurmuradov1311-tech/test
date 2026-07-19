@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Topshiriqlar — vidjet</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: #16283f;
+      color: #e8eef7;
+      font-size: 13px;
+      padding: 10px;
+      min-height: 100vh;
+    }
+    .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+    .head b { font-size: 14px; }
+    .head a { color: #93a6bd; text-decoration: none; font-size: 11px; }
+    .head a:hover { color: #fff; }
+    .counts { color: #93a6bd; font-size: 11px; margin-bottom: 8px; }
+    .counts .warn { color: #f0b429; }
+    .counts .bad { color: #ff6b5e; }
+    .task {
+      display: block;
+      background: #1f3554;
+      border-radius: 8px;
+      padding: 7px 10px;
+      margin-bottom: 5px;
+      color: #e8eef7;
+      text-decoration: none;
+      border-left: 3px solid #4cc38a;
+    }
+    .task:hover { background: #27436a; }
+    .task.today { border-left-color: #f0b429; }
+    .task.overdue { border-left-color: #ff6b5e; }
+    .task .t { font-weight: 600; font-size: 12px; }
+    .task .d { font-size: 11px; color: #93a6bd; margin-top: 2px; }
+    .task.overdue .d { color: #ff6b5e; }
+    .task.today .d { color: #f0b429; }
+    .empty { text-align: center; color: #93a6bd; padding: 30px 0; }
+    .foot { text-align: center; color: #5c718c; font-size: 10px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <b>&#9745; Topshiriqlar</b>
+    <a href="{{ url_for('dashboard') }}" target="_blank">to'liq tizim &#8599;</a>
+  </div>
+  <div class="counts">
+    Faol: {{ tasks|length }}
+    {% if today %} · <span class="warn">Bugun: {{ today }}</span>{% endif %}
+    {% if overdue %} · <span class="bad">Muddati o'tgan: {{ overdue }}</span>{% endif %}
+    {% if awaiting %} · Tasdiq kutmoqda: {{ awaiting }}{% endif %}
+  </div>
+
+  {% for t in tasks %}
+  {% set ds = deadline_state(t) %}
+  <a class="task {{ ds }}" href="{{ url_for('task_detail', task_id=t.id) }}" target="_blank">
+    <div class="t">{{ t.title }}</div>
+    <div class="d">&#9200; {{ fmt_dt(t.deadline) }} · {{ t.progress }}%
+      {%- if ds == 'overdue' %} · MUDDATI O'TGAN!{% elif ds == 'today' %} · bugun{% endif %}</div>
+  </a>
+  {% else %}
+  <div class="empty">Faol topshiriqlar yo'q &#127881;</div>
+  {% endfor %}
+
+  <div class="foot">har daqiqada avtomatik yangilanadi</div>
+  <script>setTimeout(function () { location.reload(); }, 60000);</script>
+</body>
+</html>

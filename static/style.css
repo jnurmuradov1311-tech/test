@@ -418,6 +418,50 @@ input:focus, select:focus, textarea:focus {
 .btn-sm { padding: 5px 10px; font-size: 0.8rem; }
 .btn-pin.pinned { background: #fef3c7; border-color: var(--warn); color: #92400e; }
 
+/* ------------------------------------------------------- qidiruv va API */
+.side-search { padding: 10px 12px 0; }
+.side-search input {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font: inherit;
+  font-size: 0.85rem;
+}
+.side-search input::placeholder { color: #93a6bd; }
+.side-search input:focus { outline: none; border-color: var(--primary); background: rgba(255, 255, 255, 0.12); }
+
+.code {
+  background: #16283f;
+  color: #d8e4f2;
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 0.8rem;
+  overflow-x: auto;
+  margin: 8px 0 14px;
+  white-space: pre;
+}
+.doc-list { margin: 6px 0 12px 20px; }
+.doc-list li { margin-bottom: 4px; }
+code {
+  background: #eef2f7;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 0.83em;
+  font-family: Consolas, monospace;
+}
+.token-input {
+  font-family: Consolas, monospace;
+  font-size: 0.85rem !important;
+  background: #f8fafc !important;
+}
+.score-pos { color: var(--success); }
+.score-neg { color: var(--danger); }
+.search-page-form { max-width: 560px; padding: 14px; }
+
 /* ------------------------------------------------------------------- login */
 .login-body {
   display: flex;

@@ -16,6 +16,9 @@
         <div class="brand-sub">nazorat tizimi</div>
       </div>
     </div>
+    <form action="{{ url_for('search') }}" method="get" class="side-search">
+      <input type="text" name="q" placeholder="&#128269; Qidirish..." value="{{ request.args.get('q', '') if request.endpoint == 'search' else '' }}">
+    </form>
     <nav>
       <a href="{{ url_for('dashboard') }}" class="{{ 'active' if request.endpoint == 'dashboard' }}">&#8962; Bosh sahifa</a>
       <a href="{{ url_for('my_tasks') }}" class="{{ 'active' if request.endpoint == 'my_tasks' }}">&#128229; Menga berilganlar</a>
@@ -26,7 +29,11 @@
       <a href="{{ url_for('meetings') }}" class="{{ 'active' if request.endpoint in ('meetings', 'new_meeting', 'edit_meeting') }}">&#128197; Yig'ilishlar</a>
       <a href="{{ url_for('departments') }}" class="{{ 'active' if request.endpoint == 'departments' }}">&#127970; Bo'limlar</a>
       <a href="{{ url_for('reports') }}" class="{{ 'active' if request.endpoint == 'reports' }}">&#128200; Hisobot</a>
+      {% if user.role == 'rahbar' %}
+      <a href="{{ url_for('integrations') }}" class="{{ 'active' if request.endpoint in ('integrations', 'api_docs') }}">&#128268; Integratsiya</a>
+      {% endif %}
       <a href="{{ url_for('profile') }}" class="{{ 'active' if request.endpoint == 'profile' }}">&#128100; Profil</a>
+      <a href="{{ url_for('widget') }}" target="_blank" title="Kichik oynada ochib ekran chetiga qo'ying">&#128209; Vidjet</a>
     </nav>
     <div class="sidebar-footer">
       <div class="me">

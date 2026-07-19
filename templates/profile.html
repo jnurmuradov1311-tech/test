@@ -36,6 +36,25 @@
 </div>
 
 <div class="form-card">
+  <h3>&#128272; API token (integratsiya va ish stoli vidjeti uchun)</h3>
+  <p class="muted small">
+    Bu token bilan tashqi dasturlar (masalan, <code>widget.py</code> ish stoli vidjeti)
+    siz nomingizdan tizimga ulanadi. Tokenni hech kimga bermang.
+    Batafsil: <a href="{{ url_for('api_docs') }}">API hujjatlari</a>.
+  </p>
+  <label>Sizning tokeningiz
+    <input type="text" class="token-input" readonly value="{{ user.api_token or '' }}"
+           onclick="this.select()">
+  </label>
+  <form method="post">
+    <input type="hidden" name="form_type" value="api_token">
+    <button class="btn" onclick="return confirm('Yangi token yaratilsinmi? Eski token ishlamay qoladi.')">
+      &#8635; Yangi token yaratish
+    </button>
+  </form>
+</div>
+
+<div class="form-card">
   <h3>&#128273; Parolni o'zgartirish</h3>
   <form method="post">
     <input type="hidden" name="form_type" value="password">

@@ -33,6 +33,13 @@ Veb-ilova sifatida ishlaydi (Python + Flask + SQLite), o'rnatish juda oddiy.
   `.xlsx` faylga yuklab olinadi.
 - **Mahkamlash (pin)** — muhim topshiriqlar bosh sahifaning yuqorisiga mahkamlab
   qo'yiladi; har bir foydalanuvchining o'z pin ro'yxati bo'ladi.
+- **Ish stoli vidjeti** — `widget.py` kompyuter ekranining chetida doim ustida
+  turadigan mini-oyna ochadi: faol topshiriqlar, muddatlar, ogohlantirishlar.
+  Muqobil: `/widget` sahifasini kichik brauzer oynasida ochib ekran chetiga qo'yish.
+- **Qidiruv** — barcha ko'rish huquqi bo'lgan topshiriqlar bo'yicha tezkor qidiruv
+  (yon paneldagi qidiruv maydoni).
+- **Xodimlar reytingi (KPI)** — o'z vaqtida bajarish bo'yicha ball tizimi va
+  yetakchilar jadvali (hisobot sahifasida, rahbariyat uchun).
 - **Yig'ilishlar bo'limi** — rahbar yordamchisi (yoki rahbariyat) yig'ilishlarning
   qachon va qayerda bo'lishini kiritadi, ishtirokchilarni tanlaydi. Ishtirokchilarga
   saytda ham, Telegram orqali ham (yaratilganda, o'zgarganda, 1 kun va 1 soat
@@ -48,6 +55,33 @@ Veb-ilova sifatida ishlaydi (Python + Flask + SQLite), o'rnatish juda oddiy.
 - **Hisobot va statistika** — bo'limlar va xodimlar kesimida: jami, bajarilgan,
   faol, muddati o'tgan topshiriqlar va ijro darajasi (%).
 - **Profil** — har bir xodim o'z Telegram chat ID'sini kiritadi va parolini o'zgartiradi.
+
+## Ochiq arxitektura va integratsiya
+
+Tizim tashqi dasturlar bilan oson bog'lanadigan qilib qurilgan:
+
+| Usul | Tavsif |
+|------|--------|
+| **REST API (v1)** | Barcha asosiy amallar JSON API orqali: topshiriq berish, holat o'zgartirish, izohlar, ro'yxatlar. Autentifikatsiya — shaxsiy token (`Authorization: Bearer ...`), huquqlar veb-interfeys bilan bir xil. CORS ochiq. Hujjatlar: tizim ichida **/api/docs** |
+| **Webhook'lar** | Rahbar «Integratsiya» sahifasida URL ro'yxatdan o'tkazadi; hodisa yuz berganda (topshiriq yaratildi, holat o'zgardi, yig'ilish qo'shildi...) o'sha URL'ga JSON POST boradi. HMAC-SHA256 imzo bilan himoyalanadi |
+| **Ish stoli vidjeti** | `widget.py` — API token bilan ishlaydigan mustaqil dastur (faqat Python + Tkinter, qo'shimcha kutubxona kerak emas) |
+| **Kalendar (.ics)** | Yig'ilishlar iCalendar formatida eksport qilinadi — Google Calendar / Outlook'ka import |
+| **Excel (.xlsx)** | Topshiriqlar va hisobotlar eksporti |
+| **Telegram bot** | Xabarnoma va eslatmalar |
+
+API tokenlar har bir foydalanuvchi uchun avtomatik yaratiladi va **Profil**
+sahifasida ko'rinadi (u yerda yangilash ham mumkin).
+
+### Ish stoli vidjetini o'rnatish
+
+1. `widget.py` faylini kompyuteringizga ko'chiring (Python o'rnatilgan bo'lishi kerak;
+   Linux'da qo'shimcha: `sudo apt install python3-tk`).
+2. Ishga tushiring: `python widget.py`
+3. Server manzili va API tokenni kiriting (token — Profil sahifasida).
+4. Oyna ekranning o'ng past burchagida ochiladi: doim ustida turadi, sichqoncha
+   bilan istalgan joyga sudraladi, topshiriq ustiga bosilsa brauzerda ochiladi,
+   har daqiqada o'zi yangilanadi. Windows'da avtomatik ishga tushirish uchun
+   `shell:startup` papkasiga yorliq qo'shing.
 
 ## O'rnatish va ishga tushirish
 
@@ -97,6 +131,20 @@ Barcha hisoblar uchun parol: **1234**
 | `kamola`     | Kamola Sattorova   | Xodim (IT)                             |
 | `timur`      | Timur Yo'ldoshev   | Xodim (IT)                             |
 | `zilola`     | Zilola Hamidova    | Xodim (Ishlab chiqarish)               |
+
+## Eslatmalar
+
+## Loyiha tuzilishi
+
+```
+app.py        — asosiy dastur: veb-sahifalar + REST API (v1)
+database.py   — SQLite sxemasi, migratsiya va namunaviy ma'lumotlar
+notifier.py   — Telegram xabarnomalari va muddat eslatmalari (fon oqimi)
+webhooks.py   — tashqi tizimlarga hodisa yuborish (HMAC imzo bilan)
+widget.py     — ish stoli vidjeti (mustaqil dastur, faqat stdlib)
+templates/    — sahifalar (Jinja2)
+static/       — dizayn (CSS)
+```
 
 ## Eslatmalar
 

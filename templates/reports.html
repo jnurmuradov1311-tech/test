@@ -32,6 +32,32 @@
   </div>
 </div>
 
+{% if rating %}
+<section>
+  <h2>&#127942; Xodimlar reytingi (KPI)</h2>
+  <p class="muted small">Ball formulasi: o'z vaqtida bajarilgan &times;10, kechikib bajarilgan &times;4,
+  muddati o'tgan faol topshiriq uchun &minus;5.</p>
+  <div class="table-wrap">
+  <table class="task-table">
+    <thead><tr><th>O'rin</th><th>Xodim</th><th>Bo'lim</th><th>O'z vaqtida</th><th>Kechikib</th><th>Muddati o'tgan</th><th>Ball</th></tr></thead>
+    <tbody>
+      {% for r in rating %}
+      <tr>
+        <td>{% if loop.index == 1 %}&#129351;{% elif loop.index == 2 %}&#129352;{% elif loop.index == 3 %}&#129353;{% else %}{{ loop.index }}{% endif %}</td>
+        <td><b>{{ r.full_name }}</b><div class="muted small">{{ r.position or ROLE_LABEL[r.role] }}</div></td>
+        <td>{{ r.department_name or '—' }}</td>
+        <td>{{ r.on_time or 0 }}</td>
+        <td>{{ r.late or 0 }}</td>
+        <td>{% if r.overdue %}<span class="badge dl-overdue">{{ r.overdue }}</span>{% else %}0{% endif %}</td>
+        <td><b class="{{ 'score-pos' if r.score >= 0 else 'score-neg' }}">{{ r.score }}</b></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
+
 {% if user.role in ('rahbar', 'orinbosar') %}
 <section>
   <h2>Bo'limlar kesimida</h2>

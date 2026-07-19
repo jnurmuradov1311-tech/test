@@ -1,6 +1,7 @@
 """Ma'lumotlar bazasi: sxema, ulanish va namunaviy ma'lumotlar."""
 import calendar
 import os
+import secrets
 import sqlite3
 import uuid
 from datetime import datetime, timedelta
@@ -25,7 +26,8 @@ CREATE TABLE IF NOT EXISTS users (
     position         TEXT NOT NULL DEFAULT '',
     department_id    INTEGER REFERENCES departments(id),
     manager_id       INTEGER REFERENCES users(id),
-    telegram_chat_id TEXT NOT NULL DEFAULT ''
+    telegram_chat_id TEXT NOT NULL DEFAULT '',
+    api_token        TEXT
 );
 
 CREATE TABLE IF NOT EXISTS tasks (
@@ -105,6 +107,16 @@ CREATE TABLE IF NOT EXISTS sent_reminders (
     created_at TEXT NOT NULL,
     PRIMARY KEY (kind, ref_id, tag)
 );
+
+CREATE TABLE IF NOT EXISTS webhooks (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    url        TEXT NOT NULL,
+    events     TEXT NOT NULL DEFAULT '*',
+    secret     TEXT NOT NULL DEFAULT '',
+    active     INTEGER NOT NULL DEFAULT 1,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -141,9 +153,16 @@ def migrate(conn):
     user_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
     if "telegram_chat_id" not in user_cols:
         conn.execute("ALTER TABLE users ADD COLUMN telegram_chat_id TEXT NOT NULL DEFAULT ''")
+    if "api_token" not in user_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN api_token TEXT")
     task_cols = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
     if "group_id" not in task_cols:
         conn.execute("ALTER TABLE tasks ADD COLUMN group_id TEXT")
+    # Har bir foydalanuvchiga shaxsiy API token
+    for r in conn.execute("SELECT id FROM users WHERE api_token IS NULL OR api_token = ''").fetchall():
+        conn.execute("UPDATE users SET api_token = ? WHERE id = ?",
+                     (secrets.token_hex(20), r[0]))
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_api_token ON users(api_token)")
 
 
 def init_db():
@@ -177,9 +196,9 @@ def seed(conn):
 
     def add_user(username, full_name, role, position, dep=None, manager=None):
         cur = conn.execute(
-            "INSERT INTO users (username, password_hash, full_name, role, position, department_id, manager_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (username, pw, full_name, role, position, dep, manager),
+            "INSERT INTO users (username, password_hash, full_name, role, position, department_id,"
+            " manager_id, api_token) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (username, pw, full_name, role, position, dep, manager, secrets.token_hex(20)),
         )
         return cur.lastrowid
 

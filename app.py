@@ -1,17 +1,20 @@
 """Rahbariyat uchun kunlik topshiriqlarni berish va nazorat qilish tizimi."""
 import io
 import os
+import secrets as pysecrets
 import uuid
 from datetime import datetime, timedelta
 from functools import wraps
 
-from flask import (Flask, abort, flash, g, redirect, render_template, request,
-                   send_file, session, url_for)
+from flask import (Flask, Response, abort, flash, g, jsonify, redirect,
+                   render_template, request, send_file, session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
 from database import get_db, init_db, now_iso, shift_deadline
 from notifier import notify_users, premark, start_scheduler, telegram_enabled
+from webhooks import EVENTS as WEBHOOK_EVENTS
+from webhooks import emit_event
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -139,6 +142,7 @@ app.jinja_env.globals.update(
     STATUS_LABEL=STATUS_LABEL,
     PRIORITY_LABEL=PRIORITY_LABEL,
     RECURRENCE_LABEL=RECURRENCE_LABEL,
+    WEBHOOK_EVENTS=WEBHOOK_EVENTS,
     fmt_dt=fmt_dt,
     fmt_size=fmt_size,
     deadline_state=deadline_state,
@@ -186,6 +190,17 @@ def can_view_task(user, task):
     return False
 
 
+def visible_tasks_scope(user):
+    """Ro'yxat/qidiruv uchun rol bo'yicha ko'rinish sharti (SQL, params)."""
+    if user["role"] in ("rahbar", "orinbosar"):
+        return "1=1", []
+    if user["role"] == "boshqarma_boshligi":
+        return ("(ub.department_id = ? OR ut.department_id = ?"
+                " OR t.assigned_by = ? OR t.assigned_to = ?)"), \
+            [user["department_id"], user["department_id"], user["id"], user["id"]]
+    return "(t.assigned_by = ? OR t.assigned_to = ?)", [user["id"], user["id"]]
+
+
 def add_history(task_id, user_id, action):
     db().execute(
         "INSERT INTO task_history (task_id, user_id, action, created_at) VALUES (?, ?, ?, ?)",
@@ -198,6 +213,28 @@ def fetch_task(task_id):
     if task is None:
         abort(404)
     return task
+
+
+def task_to_dict(t):
+    """TASK_SELECT qatorini API/webhook uchun JSON ko'rinishga o'tkazadi."""
+    return {
+        "id": t["id"],
+        "title": t["title"],
+        "description": t["description"],
+        "assigned_by": {"id": t["assigned_by"], "name": t["by_name"], "position": t["by_position"]},
+        "assigned_to": {"id": t["assigned_to"], "name": t["to_name"], "position": t["to_position"],
+                        "department": t["to_department"]},
+        "deadline": t["deadline"],
+        "priority": t["priority"],
+        "status": t["status"],
+        "is_overdue": t["status"] in ACTIVE_STATUSES and t["deadline"] < now_iso(),
+        "recurrence": t["recurrence"],
+        "parent_id": t["parent_id"],
+        "group_id": t["group_id"],
+        "progress": t["progress"],
+        "created_at": t["created_at"],
+        "completed_at": t["completed_at"],
+    }
 
 
 def insert_task(title, description, assigned_by, assigned_to, deadline,
@@ -215,6 +252,122 @@ def insert_task(title, description, assigned_by, assigned_to, deadline,
     return task_id
 
 
+# ------------------------------------------- umumiy biznes-logika (web + API)
+
+def create_task_batch(user, *, title, description, assignee_ids, deadline,
+                      priority, recurrence, parent=None):
+    """Topshiriq(lar)ni tekshirib yaratadi. (ids, errors) qaytaradi.
+
+    Veb-forma ham, REST API ham aynan shu funksiyadan foydalanadi, shuning
+    uchun huquq va muddat qoidalari ikkala kanalda bir xil ishlaydi.
+    """
+    candidates = assignable_users(user)
+    candidate_ids = {c["id"] for c in candidates}
+    errors = []
+    if not candidate_ids:
+        return [], ["Sizda topshiriq berish huquqi yo'q"]
+    if not title:
+        errors.append("Topshiriq nomi kiritilishi shart")
+    if not deadline:
+        errors.append("Muddat (dedlayn) kiritilishi shart")
+    else:
+        try:
+            deadline = datetime.fromisoformat(deadline).isoformat(timespec="minutes")
+        except ValueError:
+            errors.append("Muddat formati noto'g'ri (YYYY-MM-DDTHH:MM)")
+    if not assignee_ids:
+        errors.append("Kamida bitta ijrochi tanlanishi shart")
+    elif not set(assignee_ids) <= candidate_ids:
+        errors.append("Ijrochi noto'g'ri tanlangan (ierarxiya bo'yicha ruxsat yo'q)")
+    if priority not in PRIORITY_LABEL or recurrence not in RECURRENCE_LABEL:
+        errors.append("Muhimlik yoki davomiylik qiymati noto'g'ri")
+    if parent and not errors and deadline > parent["deadline"]:
+        errors.append("Quyi topshiriq muddati asosiy topshiriq muddatidan "
+                      f"({fmt_dt(parent['deadline'])}) kech bo'lishi mumkin emas")
+    if errors:
+        return [], errors
+
+    group_id = uuid.uuid4().hex if len(assignee_ids) > 1 else None
+    ids = []
+    for aid in dict.fromkeys(assignee_ids):
+        task_id = insert_task(title, description, user["id"], aid, deadline,
+                              priority, recurrence, parent["id"] if parent else None, group_id)
+        ids.append(task_id)
+        notify_users(db(), [aid],
+                     f"\U0001f4cc Sizga yangi topshiriq berildi:\n«{title}»\n"
+                     f"Muddat: {fmt_dt(deadline)}\nKim berdi: {user['full_name']}")
+        emit_event(db(), "task.created", task_to_dict(fetch_task(task_id)))
+    db().commit()
+    return ids, []
+
+
+def apply_status_action(task, user, action, note=""):
+    """Topshiriq holatini o'zgartiradi. (ok, xabar) qaytaradi."""
+    task_id = task["id"]
+    assignee_actions = {"boshlash": "jarayonda", "bajarish": "bajarildi"}
+    assigner_actions = {"tasdiqlash": "tasdiqlandi", "qaytarish": "qaytarildi"}
+    message = ""
+
+    if action in assignee_actions and task["assigned_to"] == user["id"]:
+        new_status = assignee_actions[action]
+        if task["status"] not in ACTIVE_STATUSES:
+            return False, "Bu holatda o'zgartirish mumkin emas"
+        completed = now_iso() if new_status == "bajarildi" else None
+        progress = 100 if new_status == "bajarildi" else task["progress"]
+        db().execute(
+            "UPDATE tasks SET status = ?, progress = ?, completed_at = ? WHERE id = ?",
+            (new_status, progress, completed, task_id),
+        )
+        add_history(task_id, user["id"], f"Holat o'zgardi: {STATUS_LABEL[new_status]}")
+        if new_status == "bajarildi":
+            notify_users(db(), [task["assigned_by"]],
+                         f"✅ «{task['title']}» topshirig'i bajarildi deb belgilandi."
+                         f"\nIjrochi: {user['full_name']}\nTasdiqlashingiz kutilmoqda.")
+
+        # Davomiy topshiriq bajarilganda keyingi davr uchun nusxa yaratiladi
+        if new_status == "bajarildi" and task["recurrence"] != "yoq":
+            next_deadline = shift_deadline(task["deadline"], task["recurrence"])
+            while next_deadline < now_iso():
+                next_deadline = shift_deadline(next_deadline, task["recurrence"])
+            new_id = insert_task(task["title"], task["description"], task["assigned_by"],
+                                 task["assigned_to"], next_deadline, task["priority"],
+                                 task["recurrence"], task["parent_id"], task["group_id"])
+            add_history(new_id, user["id"],
+                        f"Davomiy topshiriqning keyingi davri yaratildi (muddat: {fmt_dt(next_deadline)})")
+            emit_event(db(), "task.created", task_to_dict(fetch_task(new_id)))
+            message = f"Keyingi davr avtomatik yaratildi — muddat: {fmt_dt(next_deadline)}"
+
+    elif action in assigner_actions and task["assigned_by"] == user["id"]:
+        if task["status"] != "bajarildi":
+            return False, "Faqat «Bajarildi» holatidagi topshiriqni tasdiqlash/qaytarish mumkin"
+        new_status = assigner_actions[action]
+        progress = 100 if new_status == "tasdiqlandi" else task["progress"]
+        db().execute(
+            "UPDATE tasks SET status = ?, progress = ?, completed_at = ? WHERE id = ?",
+            (new_status, progress,
+             task["completed_at"] if new_status == "tasdiqlandi" else None, task_id),
+        )
+        add_history(task_id, user["id"], f"Holat o'zgardi: {STATUS_LABEL[new_status]}")
+        if note:
+            db().execute(
+                "INSERT INTO comments (task_id, user_id, text, created_at) VALUES (?, ?, ?, ?)",
+                (task_id, user["id"], note, now_iso()),
+            )
+        if new_status == "tasdiqlandi":
+            text = f"\U0001f389 «{task['title']}» topshirig'i tasdiqlandi."
+        else:
+            text = f"↩️ «{task['title']}» topshirig'i qayta ishlashga qaytarildi."
+        if note:
+            text += f"\nIzoh: {note}"
+        notify_users(db(), [task["assigned_to"]], text)
+    else:
+        return False, "Bu amalni bajarishga huquqingiz yo'q"
+
+    emit_event(db(), "task.status_changed", task_to_dict(fetch_task(task_id)))
+    db().commit()
+    return True, message
+
+
 # -------------------------------------------------------------------- kirish
 
 @app.route("/login", methods=["GET", "POST"])
@@ -226,7 +379,7 @@ def login():
         if user and check_password_hash(user["password_hash"], password):
             session.clear()
             session["user_id"] = user["id"]
-            return redirect(url_for("dashboard"))
+            return redirect(request.args.get("next") or url_for("dashboard"))
         flash("Login yoki parol noto'g'ri", "error")
     return render_template("login.html")
 
@@ -294,6 +447,28 @@ def dashboard():
     )
 
 
+# ------------------------------------------------------------- ixcham vidjet
+
+@app.route("/widget")
+@login_required
+def widget():
+    """Brauzer oynasini kichraytirib ekran chetiga qo'yish uchun ixcham ko'rinish."""
+    user = g.user
+    now = now_iso()
+    tasks = db().execute(
+        TASK_SELECT + " WHERE t.assigned_to = ? AND t.status IN ('yangi','jarayonda','qaytarildi')"
+        " ORDER BY t.deadline LIMIT 12", (user["id"],),
+    ).fetchall()
+    overdue = sum(1 for t in tasks if t["deadline"] < now)
+    today = sum(1 for t in tasks if t["deadline"][:10] == now[:10] and t["deadline"] >= now)
+    awaiting = db().execute(
+        "SELECT COUNT(*) AS c FROM tasks WHERE assigned_by = ? AND status = 'bajarildi'",
+        (user["id"],),
+    ).fetchone()["c"]
+    return render_template("widget.html", user=user, tasks=tasks,
+                           overdue=overdue, today=today, awaiting=awaiting)
+
+
 # -------------------------------------------------------------- topshiriqlar
 
 def _task_list_query(mode, status):
@@ -330,6 +505,23 @@ def given_tasks():
                            title="Men bergan topshiriqlar", mode="given")
 
 
+@app.route("/search")
+@login_required
+def search():
+    qtext = request.args.get("q", "").strip()
+    tasks = []
+    if qtext:
+        scope_sql, scope_params = visible_tasks_scope(g.user)
+        like = f"%{qtext}%"
+        tasks = db().execute(
+            TASK_SELECT + f" WHERE {scope_sql} AND (t.title LIKE ? OR t.description LIKE ?)"
+            " ORDER BY CASE WHEN t.status IN ('bajarildi','tasdiqlandi') THEN 1 ELSE 0 END,"
+            " t.deadline LIMIT 100",
+            scope_params + [like, like],
+        ).fetchall()
+    return render_template("search.html", user=g.user, tasks=tasks, qtext=qtext)
+
+
 @app.route("/tasks/new", methods=["GET", "POST"])
 @login_required
 def new_task():
@@ -347,47 +539,25 @@ def new_task():
             abort(403)
 
     if request.method == "POST":
-        title = request.form.get("title", "").strip()
-        description = request.form.get("description", "").strip()
-        assignee_ids = request.form.getlist("assigned_to", type=int)
-        deadline = request.form.get("deadline", "")
-        priority = request.form.get("priority", "orta")
-        recurrence = request.form.get("recurrence", "yoq")
-
-        candidate_ids = {c["id"] for c in candidates}
-        errors = []
-        if not title:
-            errors.append("Topshiriq nomi kiritilishi shart")
-        if not deadline:
-            errors.append("Muddat (dedlayn) kiritilishi shart")
-        if not assignee_ids:
-            errors.append("Kamida bitta ijrochi tanlanishi shart")
-        elif not set(assignee_ids) <= candidate_ids:
-            errors.append("Ijrochi noto'g'ri tanlangan")
-        if priority not in PRIORITY_LABEL or recurrence not in RECURRENCE_LABEL:
-            errors.append("Noto'g'ri qiymat yuborildi")
-        if parent and deadline and deadline > parent["deadline"]:
-            errors.append("Quyi topshiriq muddati asosiy topshiriq muddatidan "
-                          f"({fmt_dt(parent['deadline'])}) kech bo'lishi mumkin emas")
+        ids, errors = create_task_batch(
+            user,
+            title=request.form.get("title", "").strip(),
+            description=request.form.get("description", "").strip(),
+            assignee_ids=request.form.getlist("assigned_to", type=int),
+            deadline=request.form.get("deadline", ""),
+            priority=request.form.get("priority", "orta"),
+            recurrence=request.form.get("recurrence", "yoq"),
+            parent=parent,
+        )
         if errors:
             for e in errors:
                 flash(e, "error")
+        elif len(ids) > 1:
+            flash(f"Topshiriq {len(ids)} nafar xodimga berildi", "success")
+            return redirect(url_for("given_tasks"))
         else:
-            group_id = uuid.uuid4().hex if len(assignee_ids) > 1 else None
-            first_id = None
-            for aid in assignee_ids:
-                task_id = insert_task(title, description, user["id"], aid, deadline,
-                                      priority, recurrence, parent_id or None, group_id)
-                first_id = first_id or task_id
-                notify_users(db(), [aid],
-                             f"\U0001f4cc Sizga yangi topshiriq berildi:\n«{title}»\n"
-                             f"Muddat: {fmt_dt(deadline)}\nKim berdi: {user['full_name']}")
-            db().commit()
-            if len(assignee_ids) > 1:
-                flash(f"Topshiriq {len(assignee_ids)} nafar xodimga berildi", "success")
-                return redirect(url_for("given_tasks"))
             flash("Topshiriq berildi", "success")
-            return redirect(url_for("task_detail", task_id=first_id))
+            return redirect(url_for("task_detail", task_id=ids[0]))
 
     return render_template("task_form.html", user=user, candidates=candidates, parent=parent)
 
@@ -457,68 +627,12 @@ def task_detail(task_id):
 @login_required
 def change_status(task_id):
     task = fetch_task(task_id)
-    user = g.user
-    action = request.form.get("action", "")
-
-    assignee_actions = {"boshlash": "jarayonda", "bajarish": "bajarildi"}
-    assigner_actions = {"tasdiqlash": "tasdiqlandi", "qaytarish": "qaytarildi"}
-
-    if action in assignee_actions and task["assigned_to"] == user["id"]:
-        new_status = assignee_actions[action]
-        if new_status == "bajarildi" and task["status"] not in ACTIVE_STATUSES:
-            abort(400)
-        completed = now_iso() if new_status == "bajarildi" else None
-        progress = 100 if new_status == "bajarildi" else task["progress"]
-        db().execute(
-            "UPDATE tasks SET status = ?, progress = ?, completed_at = ? WHERE id = ?",
-            (new_status, progress, completed, task_id),
-        )
-        add_history(task_id, user["id"], f"Holat o'zgardi: {STATUS_LABEL[new_status]}")
-        if new_status == "bajarildi":
-            notify_users(db(), [task["assigned_by"]],
-                         f"✅ «{task['title']}» topshirig'i bajarildi deb belgilandi."
-                         f"\nIjrochi: {user['full_name']}\nTasdiqlashingiz kutilmoqda.")
-
-        # Davomiy topshiriq bajarilganda keyingi davr uchun nusxa yaratiladi
-        if new_status == "bajarildi" and task["recurrence"] != "yoq":
-            next_deadline = shift_deadline(task["deadline"], task["recurrence"])
-            while next_deadline < now_iso():
-                next_deadline = shift_deadline(next_deadline, task["recurrence"])
-            new_id = insert_task(task["title"], task["description"], task["assigned_by"],
-                                 task["assigned_to"], next_deadline, task["priority"],
-                                 task["recurrence"], task["parent_id"], task["group_id"])
-            add_history(new_id, user["id"],
-                        f"Davomiy topshiriqning keyingi davri yaratildi (muddat: {fmt_dt(next_deadline)})")
-            flash(f"Keyingi davr avtomatik yaratildi — muddat: {fmt_dt(next_deadline)}", "success")
-
-    elif action in assigner_actions and task["assigned_by"] == user["id"]:
-        if task["status"] != "bajarildi":
-            abort(400)
-        new_status = assigner_actions[action]
-        progress = 100 if new_status == "tasdiqlandi" else task["progress"]
-        db().execute(
-            "UPDATE tasks SET status = ?, progress = ?, completed_at = ? WHERE id = ?",
-            (new_status, progress,
-             task["completed_at"] if new_status == "tasdiqlandi" else None, task_id),
-        )
-        add_history(task_id, user["id"], f"Holat o'zgardi: {STATUS_LABEL[new_status]}")
-        note = request.form.get("note", "").strip()
-        if note:
-            db().execute(
-                "INSERT INTO comments (task_id, user_id, text, created_at) VALUES (?, ?, ?, ?)",
-                (task_id, user["id"], note, now_iso()),
-            )
-        if new_status == "tasdiqlandi":
-            text = f"\U0001f389 «{task['title']}» topshirig'i tasdiqlandi."
-        else:
-            text = f"↩️ «{task['title']}» topshirig'i qayta ishlashga qaytarildi."
-        if note:
-            text += f"\nIzoh: {note}"
-        notify_users(db(), [task["assigned_to"]], text)
-    else:
-        abort(403)
-
-    db().commit()
+    ok, message = apply_status_action(task, g.user, request.form.get("action", ""),
+                                      request.form.get("note", "").strip())
+    if not ok:
+        flash(message, "error")
+    elif message:
+        flash(message, "success")
     return redirect(url_for("task_detail", task_id=task_id))
 
 
@@ -554,6 +668,8 @@ def add_comment(task_id):
         notify_users(db(), [counterpart],
                      f"\U0001f4ac «{task['title']}» topshirig'iga yangi izoh:\n"
                      f"{g.user['full_name']}: {text}")
+        emit_event(db(), "task.commented",
+                   {"task": task_to_dict(task), "author": g.user["full_name"], "text": text})
         db().commit()
     return redirect(url_for("task_detail", task_id=task_id))
 
@@ -611,6 +727,8 @@ def upload_file(task_id):
                    else task["assigned_to"])
     notify_users(db(), [counterpart],
                  f"\U0001f4ce «{task['title']}» topshirig'iga fayl biriktirildi: {orig_name}")
+    emit_event(db(), "task.file_attached",
+               {"task": task_to_dict(task), "file": orig_name, "by": g.user["full_name"]})
     db().commit()
     flash("Fayl biriktirildi", "success")
     return redirect(url_for("task_detail", task_id=task_id))
@@ -672,6 +790,18 @@ def _meeting_participants_map(meeting_ids):
     return result
 
 
+def meeting_to_dict(m, participants=None):
+    return {
+        "id": m["id"],
+        "title": m["title"],
+        "description": m["description"],
+        "location": m["location"],
+        "starts_at": m["starts_at"],
+        "duration_min": m["duration_min"],
+        "participants": [p["full_name"] for p in (participants or [])],
+    }
+
+
 @app.route("/meetings")
 @login_required
 def meetings():
@@ -731,6 +861,7 @@ def _save_meeting(meeting=None):
         meeting_id = cur.lastrowid
         premark(db(), "meeting", meeting_id, starts_at)
         text = (f"\U0001f4c5 Yangi yig'ilish: «{title}»\nVaqti: {fmt_dt(starts_at)}")
+        event = "meeting.created"
     else:
         meeting_id = meeting["id"]
         db().execute(
@@ -746,6 +877,7 @@ def _save_meeting(meeting=None):
             premark(db(), "meeting", meeting_id, starts_at)
         text = (f"✏️ Yig'ilish ma'lumotlari o'zgardi: «{title}»\n"
                 f"Vaqti: {fmt_dt(starts_at)}")
+        event = "meeting.updated"
     if location:
         text += f"\nJoyi: {location}"
 
@@ -753,6 +885,9 @@ def _save_meeting(meeting=None):
         db().execute("INSERT OR IGNORE INTO meeting_participants (meeting_id, user_id)"
                      " VALUES (?, ?)", (meeting_id, uid))
     notify_users(db(), participant_ids, text)
+    saved = db().execute("SELECT * FROM meetings WHERE id = ?", (meeting_id,)).fetchone()
+    plist = _meeting_participants_map([meeting_id]).get(meeting_id, [])
+    emit_event(db(), event, meeting_to_dict(saved, plist))
     db().commit()
     return meeting_id
 
@@ -792,18 +927,55 @@ def delete_meeting(meeting_id):
         abort(404)
     if not can_manage_meetings(g.user):
         abort(403)
-    participant_ids = [r["id"] for r in
-                       _meeting_participants_map([meeting_id]).get(meeting_id, [])]
+    plist = _meeting_participants_map([meeting_id]).get(meeting_id, [])
     if meeting["starts_at"] >= now_iso():
-        notify_users(db(), participant_ids,
+        notify_users(db(), [p["id"] for p in plist],
                      f"❌ Yig'ilish bekor qilindi: «{meeting['title']}»"
                      f" ({fmt_dt(meeting['starts_at'])})")
+    emit_event(db(), "meeting.cancelled", meeting_to_dict(meeting, plist))
     db().execute("DELETE FROM meetings WHERE id = ?", (meeting_id,))
     db().execute("DELETE FROM sent_reminders WHERE kind = 'meeting' AND ref_id = ?",
                  (meeting_id,))
     db().commit()
     flash("Yig'ilish bekor qilindi", "success")
     return redirect(url_for("meetings"))
+
+
+@app.route("/meetings/export.ics")
+@login_required
+def export_ics():
+    """Yig'ilishlarni iCalendar formatida eksport (Google/Outlook kalendar uchun)."""
+    rows = db().execute(
+        "SELECT m.* FROM meetings m WHERE m.starts_at >= ?"
+        " AND (EXISTS(SELECT 1 FROM meeting_participants mp"
+        "      WHERE mp.meeting_id = m.id AND mp.user_id = ?) OR ? = 1)"
+        " ORDER BY m.starts_at",
+        ((datetime.now() - timedelta(days=30)).isoformat(timespec="minutes"),
+         g.user["id"], 1 if can_manage_meetings(g.user) else 0),
+    ).fetchall()
+
+    def esc(s):
+        return (s or "").replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0",
+             "PRODID:-//Topshiriqlar nazorati//UZ", "CALSCALE:GREGORIAN"]
+    for m in rows:
+        dt = datetime.fromisoformat(m["starts_at"])
+        lines += [
+            "BEGIN:VEVENT",
+            f"UID:meeting-{m['id']}@topshiriq-nazorati",
+            f"DTSTART:{dt.strftime('%Y%m%dT%H%M%S')}",
+            f"DURATION:PT{m['duration_min']}M",
+            f"SUMMARY:{esc(m['title'])}",
+        ]
+        if m["location"]:
+            lines.append(f"LOCATION:{esc(m['location'])}")
+        if m["description"]:
+            lines.append(f"DESCRIPTION:{esc(m['description'])}")
+        lines.append("END:VEVENT")
+    lines.append("END:VCALENDAR")
+    return Response("\r\n".join(lines) + "\r\n", mimetype="text/calendar",
+                    headers={"Content-Disposition": "attachment; filename=yigilishlar.ics"})
 
 
 # ------------------------------------------------------- bo'limlar va xodimlar
@@ -892,10 +1064,11 @@ def new_user():
             try:
                 db().execute(
                     "INSERT INTO users (username, password_hash, full_name, role, position,"
-                    " department_id, manager_id, telegram_chat_id)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    " department_id, manager_id, telegram_chat_id, api_token)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (username, generate_password_hash(password), full_name, role,
-                     position, department_id, manager_id, telegram_chat_id),
+                     position, department_id, manager_id, telegram_chat_id,
+                     pysecrets.token_hex(20)),
                 )
                 db().commit()
                 flash(f"Xodim qo'shildi: {full_name}", "success")
@@ -919,6 +1092,11 @@ def profile():
                          (chat_id, g.user["id"]))
             db().commit()
             flash("Telegram sozlamalari saqlandi", "success")
+        elif form_type == "api_token":
+            db().execute("UPDATE users SET api_token = ? WHERE id = ?",
+                         (pysecrets.token_hex(20), g.user["id"]))
+            db().commit()
+            flash("Yangi API token yaratildi. Eski token endi ishlamaydi.", "success")
         elif form_type == "password":
             old = request.form.get("old_password", "")
             new = request.form.get("new_password", "")
@@ -933,6 +1111,71 @@ def profile():
                 flash("Parol o'zgartirildi", "success")
         return redirect(url_for("profile"))
     return render_template("profile.html", user=g.user)
+
+
+# --------------------------------------------------------- integratsiya paneli
+
+@app.route("/integrations")
+@login_required
+def integrations():
+    if g.user["role"] != "rahbar":
+        abort(403)
+    hooks = db().execute(
+        "SELECT w.*, u.full_name AS creator_name FROM webhooks w"
+        " JOIN users u ON u.id = w.created_by ORDER BY w.id",
+    ).fetchall()
+    return render_template("integrations.html", user=g.user, hooks=hooks)
+
+
+@app.route("/integrations/webhooks", methods=["POST"])
+@login_required
+def add_webhook():
+    if g.user["role"] != "rahbar":
+        abort(403)
+    url = request.form.get("url", "").strip()
+    secret = request.form.get("secret", "").strip()
+    events = request.form.getlist("events")
+    events_str = "*" if not events or "*" in events else ",".join(
+        e for e in events if e in WEBHOOK_EVENTS)
+    if not url.startswith(("http://", "https://")):
+        flash("URL http:// yoki https:// bilan boshlanishi kerak", "error")
+    else:
+        db().execute(
+            "INSERT INTO webhooks (url, events, secret, created_by, created_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (url, events_str, secret, g.user["id"], now_iso()),
+        )
+        db().commit()
+        flash("Webhook qo'shildi", "success")
+    return redirect(url_for("integrations"))
+
+
+@app.route("/integrations/webhooks/<int:hook_id>/toggle", methods=["POST"])
+@login_required
+def toggle_webhook(hook_id):
+    if g.user["role"] != "rahbar":
+        abort(403)
+    db().execute("UPDATE webhooks SET active = 1 - active WHERE id = ?", (hook_id,))
+    db().commit()
+    return redirect(url_for("integrations"))
+
+
+@app.route("/integrations/webhooks/<int:hook_id>/delete", methods=["POST"])
+@login_required
+def delete_webhook(hook_id):
+    if g.user["role"] != "rahbar":
+        abort(403)
+    db().execute("DELETE FROM webhooks WHERE id = ?", (hook_id,))
+    db().commit()
+    flash("Webhook o'chirildi", "success")
+    return redirect(url_for("integrations"))
+
+
+@app.route("/api/docs")
+@login_required
+def api_docs():
+    return render_template("api_docs.html", user=g.user,
+                           base_url=request.url_root.rstrip("/"))
 
 
 # ----------------------------------------------------------------- hisobotlar
@@ -986,12 +1229,38 @@ def _report_data(user):
     return dep_stats, user_stats, totals
 
 
+def _rating_data():
+    """KPI reyting: o'z vaqtida bajarish bo'yicha xodimlar ballari."""
+    now = now_iso()
+    rows = db().execute(
+        "SELECT ut.id, ut.full_name, ut.position, ut.role, d.name AS department_name,"
+        " COUNT(t.id) AS total,"
+        " SUM(CASE WHEN t.completed_at IS NOT NULL AND t.completed_at <= t.deadline"
+        "     AND t.status IN ('bajarildi','tasdiqlandi') THEN 1 ELSE 0 END) AS on_time,"
+        " SUM(CASE WHEN t.completed_at IS NOT NULL AND t.completed_at > t.deadline"
+        "     AND t.status IN ('bajarildi','tasdiqlandi') THEN 1 ELSE 0 END) AS late,"
+        " SUM(CASE WHEN t.status IN ('yangi','jarayonda','qaytarildi') AND t.deadline < ? THEN 1 ELSE 0 END) AS overdue"
+        " FROM users ut"
+        " LEFT JOIN departments d ON d.id = ut.department_id"
+        " JOIN tasks t ON t.assigned_to = ut.id"
+        " GROUP BY ut.id",
+        (now,),
+    ).fetchall()
+    rating = []
+    for r in rows:
+        score = (r["on_time"] or 0) * 10 + (r["late"] or 0) * 4 - (r["overdue"] or 0) * 5
+        rating.append({**dict(r), "score": score})
+    rating.sort(key=lambda x: x["score"], reverse=True)
+    return rating
+
+
 @app.route("/reports")
 @login_required
 def reports():
     dep_stats, user_stats, totals = _report_data(g.user)
+    rating = _rating_data() if g.user["role"] in ("rahbar", "orinbosar") else []
     return render_template("reports.html", user=g.user, dep_stats=dep_stats,
-                           user_stats=user_stats, totals=totals)
+                           user_stats=user_stats, totals=totals, rating=rating)
 
 
 # --------------------------------------------------------------- Excel eksport
@@ -1032,18 +1301,11 @@ def export_tasks():
     mode = request.args.get("mode", "my")
 
     if mode == "given":
-        where, params, label = "t.assigned_by = ?", [user["id"]], "Men bergan topshiriqlar"
+        where, params = "t.assigned_by = ?", [user["id"]]
     elif mode == "all":
-        if user["role"] in ("rahbar", "orinbosar"):
-            where, params, label = "1=1", [], "Barcha topshiriqlar"
-        elif user["role"] == "boshqarma_boshligi":
-            where, params = "(ub.department_id = ? OR ut.department_id = ?)", \
-                [user["department_id"], user["department_id"]]
-            label = "Boshqarma topshiriqlari"
-        else:
-            where, params, label = "t.assigned_to = ?", [user["id"]], "Mening topshiriqlarim"
+        where, params = visible_tasks_scope(user)
     else:
-        where, params, label = "t.assigned_to = ?", [user["id"]], "Menga berilgan topshiriqlar"
+        where, params = "t.assigned_to = ?", [user["id"]]
 
     tasks = db().execute(
         TASK_SELECT + f" WHERE {where} ORDER BY t.deadline", params).fetchall()
@@ -1102,6 +1364,245 @@ def export_report():
     _autofit(ws2, [24, 26, 32, 10, 12, 10, 15, 16])
 
     return _xlsx_response(wb, "hisobot.xlsx")
+
+
+# ===================================================================== REST API
+# Ochiq arxitektura: barcha asosiy amallar JSON API orqali ham bajariladi.
+# Autentifikatsiya: Authorization: Bearer <token> (token — Profil sahifasida).
+# Hujjatlar: /api/docs
+
+def api_error(message, code=400):
+    return jsonify({"error": message}), code
+
+
+def api_auth(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        auth = request.headers.get("Authorization", "")
+        token = auth[7:].strip() if auth.startswith("Bearer ") else ""
+        if not token:
+            return api_error("Token talab qilinadi (Authorization: Bearer <token>)", 401)
+        user = db().execute("SELECT * FROM users WHERE api_token = ?", (token,)).fetchone()
+        if user is None:
+            return api_error("Token noto'g'ri", 401)
+        g.user = user
+        return view(*args, **kwargs)
+    return wrapped
+
+
+@app.after_request
+def api_cors(resp):
+    if request.path.startswith("/api/"):
+        resp.headers["Access-Control-Allow-Origin"] = "*"
+        resp.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    return resp
+
+
+@app.route("/api/<path:_subpath>", methods=["OPTIONS"])
+def api_preflight(_subpath):
+    return "", 204
+
+
+@app.route("/api/v1/me")
+@api_auth
+def api_me():
+    u = g.user
+    dep = None
+    if u["department_id"]:
+        row = db().execute("SELECT name FROM departments WHERE id = ?",
+                           (u["department_id"],)).fetchone()
+        dep = row["name"] if row else None
+    return jsonify({
+        "id": u["id"], "username": u["username"], "full_name": u["full_name"],
+        "role": u["role"], "role_label": ROLE_LABEL[u["role"]],
+        "position": u["position"], "department": dep,
+    })
+
+
+@app.route("/api/v1/summary")
+@api_auth
+def api_summary():
+    uid = g.user["id"]
+    now = now_iso()
+    today = now[:10]
+    row = db().execute(
+        "SELECT"
+        " SUM(CASE WHEN assigned_to = ? AND status IN ('yangi','jarayonda','qaytarildi') THEN 1 ELSE 0 END) AS active,"
+        " SUM(CASE WHEN assigned_to = ? AND status IN ('yangi','jarayonda','qaytarildi') AND deadline < ? THEN 1 ELSE 0 END) AS overdue,"
+        " SUM(CASE WHEN assigned_to = ? AND status IN ('yangi','jarayonda','qaytarildi') AND substr(deadline,1,10) = ? THEN 1 ELSE 0 END) AS today,"
+        " SUM(CASE WHEN assigned_by = ? AND status = 'bajarildi' THEN 1 ELSE 0 END) AS awaiting_confirmation,"
+        " SUM(CASE WHEN assigned_by = ? AND status IN ('yangi','jarayonda','qaytarildi') THEN 1 ELSE 0 END) AS given_active"
+        " FROM tasks",
+        (uid, uid, now, uid, today, uid, uid),
+    ).fetchone()
+    return jsonify({k: row[k] or 0 for k in row.keys()})
+
+
+@app.route("/api/v1/tasks", methods=["GET", "POST"])
+@api_auth
+def api_tasks():
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        assignees = data.get("assigned_to", [])
+        if isinstance(assignees, int):
+            assignees = [assignees]
+        parent = None
+        if data.get("parent_id"):
+            parent = db().execute(TASK_SELECT + " WHERE t.id = ?",
+                                  (data["parent_id"],)).fetchone()
+            if parent is None:
+                return api_error("parent_id topilmadi", 404)
+            if parent["assigned_to"] != g.user["id"]:
+                return api_error("Faqat o'zingizga berilgan topshiriqni yo'naltira olasiz", 403)
+        ids, errors = create_task_batch(
+            g.user,
+            title=str(data.get("title", "")).strip(),
+            description=str(data.get("description", "")).strip(),
+            assignee_ids=[int(a) for a in assignees if str(a).isdigit()],
+            deadline=str(data.get("deadline", "")),
+            priority=data.get("priority", "orta"),
+            recurrence=data.get("recurrence", "yoq"),
+            parent=parent,
+        )
+        if errors:
+            return api_error("; ".join(errors), 422)
+        created = [task_to_dict(fetch_task(i)) for i in ids]
+        return jsonify({"created": created}), 201
+
+    scope = request.args.get("scope", "my")
+    status = request.args.get("status", "")
+    limit = min(200, request.args.get("limit", type=int, default=50))
+    field = "t.assigned_by" if scope == "given" else "t.assigned_to"
+    q = TASK_SELECT + f" WHERE {field} = ?"
+    params = [g.user["id"]]
+    if status == "muddati_otgan":
+        q += " AND t.status IN ('yangi','jarayonda','qaytarildi') AND t.deadline < ?"
+        params.append(now_iso())
+    elif status == "faol":
+        q += " AND t.status IN ('yangi','jarayonda','qaytarildi')"
+    elif status in STATUS_LABEL:
+        q += " AND t.status = ?"
+        params.append(status)
+    q += " ORDER BY t.deadline LIMIT ?"
+    params.append(limit)
+    tasks = db().execute(q, params).fetchall()
+    return jsonify({"tasks": [task_to_dict(t) for t in tasks]})
+
+
+@app.route("/api/v1/tasks/<int:task_id>")
+@api_auth
+def api_task_detail(task_id):
+    task = db().execute(TASK_SELECT + " WHERE t.id = ?", (task_id,)).fetchone()
+    if task is None:
+        return api_error("Topshiriq topilmadi", 404)
+    if not can_view_task(g.user, task):
+        return api_error("Ruxsat yo'q", 403)
+    result = task_to_dict(task)
+    result["comments"] = [
+        {"author": c["full_name"], "text": c["text"], "created_at": c["created_at"]}
+        for c in db().execute(
+            "SELECT c.*, u.full_name FROM comments c JOIN users u ON u.id = c.user_id"
+            " WHERE c.task_id = ? ORDER BY c.id", (task_id,))
+    ]
+    result["history"] = [
+        {"user": h["full_name"], "action": h["action"], "created_at": h["created_at"]}
+        for h in db().execute(
+            "SELECT h.*, u.full_name FROM task_history h JOIN users u ON u.id = h.user_id"
+            " WHERE h.task_id = ? ORDER BY h.id", (task_id,))
+    ]
+    return jsonify(result)
+
+
+@app.route("/api/v1/tasks/<int:task_id>/status", methods=["POST"])
+@api_auth
+def api_task_status(task_id):
+    task = db().execute(TASK_SELECT + " WHERE t.id = ?", (task_id,)).fetchone()
+    if task is None:
+        return api_error("Topshiriq topilmadi", 404)
+    data = request.get_json(silent=True) or {}
+    action = data.get("action", "")
+    if action not in ("boshlash", "bajarish", "tasdiqlash", "qaytarish"):
+        return api_error("action qiymati: boshlash | bajarish | tasdiqlash | qaytarish")
+    ok, message = apply_status_action(task, g.user, action,
+                                      str(data.get("note", "")).strip())
+    if not ok:
+        return api_error(message, 403)
+    return jsonify({"task": task_to_dict(fetch_task(task_id)), "message": message})
+
+
+@app.route("/api/v1/tasks/<int:task_id>/comment", methods=["POST"])
+@api_auth
+def api_task_comment(task_id):
+    task = db().execute(TASK_SELECT + " WHERE t.id = ?", (task_id,)).fetchone()
+    if task is None:
+        return api_error("Topshiriq topilmadi", 404)
+    if not can_view_task(g.user, task):
+        return api_error("Ruxsat yo'q", 403)
+    data = request.get_json(silent=True) or {}
+    text = str(data.get("text", "")).strip()
+    if not text:
+        return api_error("text maydoni bo'sh")
+    db().execute(
+        "INSERT INTO comments (task_id, user_id, text, created_at) VALUES (?, ?, ?, ?)",
+        (task_id, g.user["id"], text, now_iso()),
+    )
+    counterpart = (task["assigned_by"] if g.user["id"] == task["assigned_to"]
+                   else task["assigned_to"])
+    notify_users(db(), [counterpart],
+                 f"\U0001f4ac «{task['title']}» topshirig'iga yangi izoh:\n"
+                 f"{g.user['full_name']}: {text}")
+    emit_event(db(), "task.commented",
+               {"task": task_to_dict(task), "author": g.user["full_name"], "text": text})
+    db().commit()
+    return jsonify({"ok": True}), 201
+
+
+@app.route("/api/v1/users")
+@api_auth
+def api_users():
+    rows = db().execute(
+        "SELECT u.id, u.full_name, u.role, u.position, d.name AS department"
+        " FROM users u LEFT JOIN departments d ON d.id = u.department_id"
+        " ORDER BY " + ROLE_ORDER_SQL.format(col="u.role") + ", u.full_name",
+    ).fetchall()
+    return jsonify({"users": [dict(r) for r in rows]})
+
+
+@app.route("/api/v1/assignable")
+@api_auth
+def api_assignable():
+    rows = assignable_users(g.user)
+    return jsonify({"users": [
+        {"id": r["id"], "full_name": r["full_name"], "role": r["role"],
+         "position": r["position"], "department": r["department_name"]}
+        for r in rows
+    ]})
+
+
+@app.route("/api/v1/departments")
+@api_auth
+def api_departments():
+    rows = db().execute(
+        "SELECT d.id, d.name, d.description, COUNT(u.id) AS members"
+        " FROM departments d LEFT JOIN users u ON u.department_id = d.id"
+        " GROUP BY d.id ORDER BY d.name",
+    ).fetchall()
+    return jsonify({"departments": [dict(r) for r in rows]})
+
+
+@app.route("/api/v1/meetings")
+@api_auth
+def api_meetings():
+    rows = db().execute(
+        "SELECT m.* FROM meetings m WHERE m.starts_at >= ?"
+        " AND (EXISTS(SELECT 1 FROM meeting_participants mp"
+        "      WHERE mp.meeting_id = m.id AND mp.user_id = ?) OR ? = 1)"
+        " ORDER BY m.starts_at LIMIT 50",
+        (now_iso(), g.user["id"], 1 if can_manage_meetings(g.user) else 0),
+    ).fetchall()
+    pmap = _meeting_participants_map([m["id"] for m in rows])
+    return jsonify({"meetings": [meeting_to_dict(m, pmap.get(m["id"], [])) for m in rows]})
 
 
 if __name__ == "__main__":
