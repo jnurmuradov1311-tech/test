@@ -31,7 +31,7 @@ eslatmalarini boshqaruvchi to‘liq veb-ilova.
 Talab: Node.js 22.13 yoki undan yangi versiya.
 
 ```bash
-git clone <GitHub-repozitoriy-manzili>
+git clone --branch production-sites --single-branch https://github.com/jnurmuradov1311-tech/test.git ijro-nazorati
 cd ijro-nazorati
 npm ci
 npm run db:local:migrate
