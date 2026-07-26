@@ -45,7 +45,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 type Identity = { name: string; email: string };
 type PermissionSet = {
@@ -180,6 +180,132 @@ type ModalState =
   | { type: "telegram-link"; employee: Employee; link?: { token: string; url: string | null; expiresAt: string } }
   | null;
 
+type Alphabet = "lotin" | "kiril";
+
+const protectedLatin = /(?:[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|https?:\/\/\S+|\b(?:Excel[’'ʻ]?|Telegram|ChatGPT|BotFather|OpenAI|GitHub|OAuth|API|HTTPS?|URL|Node\.js|TypeScript|React|Cloudflare|D1|R2)\b)/gi;
+
+function latinToCyrillic(value: string) {
+  const protectedParts: string[] = [];
+  let text = value.replace(protectedLatin, (match) => {
+    protectedParts.push(match);
+    return `\uE000${protectedParts.length - 1}\uE001`;
+  });
+
+  text = text
+    .replace(/O[‘’'ʻ`]/g, "Ў").replace(/o[‘’'ʻ`]/g, "ў")
+    .replace(/G[‘’'ʻ`]/g, "Ғ").replace(/g[‘’'ʻ`]/g, "ғ")
+    .replace(/SH/g, "Ш").replace(/Sh/g, "Ш").replace(/sh/g, "ш")
+    .replace(/CH/g, "Ч").replace(/Ch/g, "Ч").replace(/ch/g, "ч")
+    .replace(/YO/g, "Ё").replace(/Yo/g, "Ё").replace(/yo/g, "ё")
+    .replace(/YU/g, "Ю").replace(/Yu/g, "Ю").replace(/yu/g, "ю")
+    .replace(/YA/g, "Я").replace(/Ya/g, "Я").replace(/ya/g, "я")
+    .replace(/YE/g, "Е").replace(/Ye/g, "Е").replace(/ye/g, "е")
+    .replace(/TS/g, "Ц").replace(/Ts/g, "Ц").replace(/ts/g, "ц");
+
+  const map: Record<string, string> = {
+    A: "А", a: "а", B: "Б", b: "б", D: "Д", d: "д", F: "Ф", f: "ф",
+    G: "Г", g: "г", H: "Ҳ", h: "ҳ", I: "И", i: "и", J: "Ж", j: "ж",
+    K: "К", k: "к", L: "Л", l: "л", M: "М", m: "м", N: "Н", n: "н",
+    O: "О", o: "о", P: "П", p: "п", Q: "Қ", q: "қ", R: "Р", r: "р",
+    S: "С", s: "с", T: "Т", t: "т", U: "У", u: "у", V: "В", v: "в",
+    W: "В", w: "в", X: "Х", x: "х", Y: "Й", y: "й", Z: "З", z: "з",
+    C: "С", c: "с",
+  };
+  let output = "";
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    if (character === "E" || character === "e") {
+      const previous = text[index - 1] ?? "";
+      const startsWord = index === 0 || /[\s([{"“”‘’—–-]/.test(previous);
+      output += character === "E" ? (startsWord ? "Э" : "Е") : (startsWord ? "э" : "е");
+    } else if (/[‘’'ʻ`]/.test(character)) {
+      output += "ъ";
+    } else {
+      output += map[character] ?? character;
+    }
+  }
+
+  return output.replace(/\uE000(\d+)\uE001/g, (_, index: string) => protectedParts[Number(index)] ?? "");
+}
+
+function alphabetText(value: string, alphabet: Alphabet) {
+  return alphabet === "kiril" ? latinToCyrillic(value) : value;
+}
+
+function useAlphabetRenderer(alphabet: Alphabet, ready: boolean) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const textOriginals = useRef(new WeakMap<Text, string>());
+  const attributeOriginals = useRef(new WeakMap<Element, Record<string, string>>());
+
+  useEffect(() => {
+    if (!ready || !rootRef.current) return;
+    const root = rootRef.current;
+    document.documentElement.lang = alphabet === "kiril" ? "uz-Cyrl" : "uz-Latn";
+
+    const translateText = (node: Text) => {
+      const parent = node.parentElement;
+      if (!parent || parent.closest("[data-alphabet-static]") || ["SCRIPT", "STYLE", "CODE"].includes(parent.tagName)) return;
+      const current = node.data;
+      let original = textOriginals.current.get(node);
+      if (original === undefined) {
+        original = current;
+        textOriginals.current.set(node, original);
+      } else {
+        const rendered = latinToCyrillic(original);
+        if (current !== original && current !== rendered) {
+          original = current;
+          textOriginals.current.set(node, original);
+        }
+      }
+      if (parent.tagName === "OPTION" && !parent.hasAttribute("value")) parent.setAttribute("value", original.trim());
+      const desired = alphabetText(original, alphabet);
+      if (node.data !== desired) node.data = desired;
+    };
+
+    const translateAttributes = (element: Element) => {
+      if (element.closest("[data-alphabet-static]")) return;
+      const stored = attributeOriginals.current.get(element) ?? {};
+      for (const attribute of ["placeholder", "title", "aria-label"]) {
+        const current = element.getAttribute(attribute);
+        if (current === null) continue;
+        const previous = stored[attribute];
+        if (previous === undefined || (current !== previous && current !== latinToCyrillic(previous))) stored[attribute] = current;
+        const desired = alphabetText(stored[attribute], alphabet);
+        if (current !== desired) element.setAttribute(attribute, desired);
+      }
+      attributeOriginals.current.set(element, stored);
+    };
+
+    const translateTree = (target: Node) => {
+      if (target.nodeType === Node.TEXT_NODE) translateText(target as Text);
+      if (target.nodeType === Node.ELEMENT_NODE) {
+        const element = target as Element;
+        translateAttributes(element);
+        element.querySelectorAll("*").forEach(translateAttributes);
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        let node = walker.nextNode();
+        while (node) {
+          translateText(node as Text);
+          node = walker.nextNode();
+        }
+      }
+    };
+
+    translateTree(root);
+    const observer = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        if (mutation.type === "characterData") translateTree(mutation.target);
+        mutation.addedNodes.forEach(translateTree);
+        if (mutation.type === "attributes") translateAttributes(mutation.target as Element);
+      }
+    });
+    observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["placeholder", "title", "aria-label"] });
+    return () => observer.disconnect();
+  }, [alphabet, ready]);
+
+  return rootRef;
+}
+
 const timeZone = "Asia/Tashkent";
 const monthNames = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"];
 const weekdayNames = ["Yakshanba", "Dushanba", "Seshanba", "Chorshanba", "Payshanba", "Juma", "Shanba"];
@@ -284,6 +410,21 @@ export default function Dashboard({ identity }: { identity: Identity }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [modal, setModal] = useState<ModalState>(null);
   const [toast, setToast] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [alphabet, setAlphabet] = useState<Alphabet>("lotin");
+  const alphabetRoot = useAlphabetRenderer(alphabet, !loading && Boolean(data) && !loadError);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const saved = window.localStorage.getItem("ijro-alphabet");
+      if (saved === "lotin" || saved === "kiril") setAlphabet(saved);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  function chooseAlphabet(value: Alphabet) {
+    setAlphabet(value);
+    window.localStorage.setItem("ijro-alphabet", value);
+  }
 
   const refresh = useCallback(async () => {
     try {
@@ -368,9 +509,19 @@ export default function Dashboard({ identity }: { identity: Identity }) {
   });
   const completion = data.tasks.length ? Math.round(data.tasks.reduce((sum, task) => sum + task.progress, 0) / data.tasks.length) : 0;
   const overdue = data.tasks.filter((task) => task.status !== "Bajarildi" && task.deadlineIso && new Date(task.deadlineIso) < new Date()).length;
+  const reportTasks = data.tasks;
+  const reportMeetings = data.meetings;
+  async function downloadExcel() {
+    try {
+      await exportExcel(reportTasks, reportMeetings, alphabet);
+      notify("Excel hisoboti chiroyli shaklda tayyorlandi");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Excel hisobotini tayyorlab bo‘lmadi", "error");
+    }
+  }
 
   return (
-    <div className="app-shell">
+    <div ref={alphabetRoot} className="app-shell">
       <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
         <div className="brand-row"><BrandMark /><div><strong>Ijro nazorati</strong><span>Boshqaruv portali</span></div><button className="icon-button sidebar-close" onClick={() => setSidebarOpen(false)} aria-label="Menyuni yopish"><X size={19} /></button></div>
         <nav className="main-nav" aria-label="Asosiy menyu">
@@ -381,6 +532,13 @@ export default function Dashboard({ identity }: { identity: Identity }) {
             return <div key={item.label}>{index === adminStart ? <p className="nav-label secondary-label">Administrator</p> : null}<button className={`nav-item ${activeNav === item.label ? "active" : ""}`} onClick={() => { setActiveNav(item.label); setSidebarOpen(false); }}><Icon size={19} /><span>{item.label}</span>{item.count !== undefined ? <em>{item.count}</em> : null}</button></div>;
           })}
         </nav>
+        <div className="alphabet-switcher" data-alphabet-static="true" role="group" aria-label="Alifbo / Алифбо">
+          <span>Алифбо</span>
+          <div>
+            <button className={alphabet === "lotin" ? "active" : ""} onClick={() => chooseAlphabet("lotin")} aria-pressed={alphabet === "lotin"}>Lotin</button>
+            <button className={alphabet === "kiril" ? "active" : ""} onClick={() => chooseAlphabet("kiril")} aria-pressed={alphabet === "kiril"}>Кирилл</button>
+          </div>
+        </div>
         <div className="role-access-card"><ShieldCheck size={17} /><div><strong>{actor.roleName}</strong><span>{actor.department}</span></div></div>
         <div className="profile-card"><span className="profile-avatar">{initials(actor.name)}</span><span className="profile-copy"><strong>{actor.name}</strong><small>{actor.email}</small></span><a className="profile-logout" href="/signout-with-chatgpt?return_to=/" aria-label="Tizimdan chiqish"><LogOut size={17} /></a></div>
       </aside>
@@ -397,16 +555,16 @@ export default function Dashboard({ identity }: { identity: Identity }) {
         </header>
 
         <div className="page-content">
-          {activeNav === "Bosh sahifa" ? <DashboardHome data={data} completion={completion} overdue={overdue} tasks={visibleTasks.slice(0, 8)} setFilter={setTaskFilter} filter={taskFilter} onOpenTask={(taskId) => setModal({ type: "task-detail", taskId })} onPin={(task) => void run(() => patchTask(task.id, { action: "pin", pinned: !task.pinned }), task.pinned ? "Topshiriq ish stolidan olindi" : "Topshiriq ish stoliga mahkamlandi", false)} onCalendar={() => setActiveNav("Yig‘ilishlar")} onExport={() => void exportExcel(data.tasks, data.meetings)} /> : null}
-          {activeNav === "Topshiriqlar" || activeNav === "Davomiy vazifalar" ? <TasksPage title={activeNav} tasks={visibleTasks.filter((task) => activeNav === "Topshiriqlar" || task.recurring)} permissions={actor.permissions} onNew={() => setModal({ type: "task-new" })} onExport={() => void exportExcel(data.tasks, data.meetings)} onOpen={(taskId) => setModal({ type: "task-detail", taskId })} onPin={(task) => void run(() => patchTask(task.id, { action: "pin", pinned: !task.pinned }), task.pinned ? "Topshiriq ish stolidan olindi" : "Topshiriq ish stoliga mahkamlandi", false)} /> : null}
+          {activeNav === "Bosh sahifa" ? <DashboardHome data={data} completion={completion} overdue={overdue} tasks={visibleTasks.slice(0, 8)} setFilter={setTaskFilter} filter={taskFilter} onOpenTask={(taskId) => setModal({ type: "task-detail", taskId })} onPin={(task) => void run(() => patchTask(task.id, { action: "pin", pinned: !task.pinned }), task.pinned ? "Topshiriq ish stolidan olindi" : "Topshiriq ish stoliga mahkamlandi", false)} onCalendar={() => setActiveNav("Yig‘ilishlar")} onExport={() => void downloadExcel()} /> : null}
+          {activeNav === "Topshiriqlar" || activeNav === "Davomiy vazifalar" ? <TasksPage title={activeNav} tasks={visibleTasks.filter((task) => activeNav === "Topshiriqlar" || task.recurring)} permissions={actor.permissions} onNew={() => setModal({ type: "task-new" })} onExport={() => void downloadExcel()} onOpen={(taskId) => setModal({ type: "task-detail", taskId })} onPin={(task) => void run(() => patchTask(task.id, { action: "pin", pinned: !task.pinned }), task.pinned ? "Topshiriq ish stolidan olindi" : "Topshiriq ish stoliga mahkamlandi", false)} /> : null}
           {activeNav === "Yig‘ilishlar" ? <MeetingsPage meetings={data.meetings} canCreate={actor.permissions.canCreateMeeting} onNew={(date) => setModal({ type: "meeting-new", defaultDate: date })} onEdit={(meeting) => setModal({ type: "meeting-new", meeting })} onDelete={(meeting) => {
-            if (!window.confirm(`“${meeting.title}” yig‘ilishini bekor qilasizmi?`)) return;
+            if (!window.confirm(alphabetText(`“${meeting.title}” yig‘ilishini bekor qilasizmi?`, alphabet))) return;
             void run(async () => {
               await readJson(await fetch(`/api/meetings?id=${meeting.id}`, { method: "DELETE" }));
             }, "Yig‘ilish bekor qilindi", false);
           }} /> : null}
           {activeNav === "Tashkilot tuzilmasi" ? <OrganizationPage employees={data.employees.filter((employee) => employee.active)} departments={data.departments} /> : null}
-          {activeNav === "Hisobotlar" ? <ReportsPage tasks={data.tasks} departments={data.departments} onExport={() => void exportExcel(data.tasks, data.meetings)} /> : null}
+          {activeNav === "Hisobotlar" ? <ReportsPage tasks={data.tasks} departments={data.departments} onExport={() => void downloadExcel()} /> : null}
           {activeNav === "Xodimlar" ? <EmployeesPage employees={data.employees} roles={data.roles} onAdd={() => setModal({ type: "employee" })} onEdit={(employee) => setModal({ type: "employee", employee })} onLink={(employee) => setModal({ type: "telegram-link", employee })} /> : null}
           {activeNav === "Rollar" ? <RolesPage roles={data.roles} employees={data.employees} onAdd={() => setModal({ type: "role" })} onEdit={(role) => setModal({ type: "role", role })} /> : null}
           {activeNav === "Bo‘limlar" ? <DepartmentsPage departments={data.departments} employees={data.employees} onAdd={() => setModal({ type: "department" })} onEdit={(department) => setModal({ type: "department", department })} /> : null}
@@ -439,8 +597,8 @@ export default function Dashboard({ identity }: { identity: Identity }) {
       {modal?.type === "meeting-new" ? <MeetingModal meeting={modal.meeting} defaultDate={modal.defaultDate} employees={data.employees.filter((employee) => employee.active)} onClose={() => setModal(null)} onSubmit={(form) => run(async () => {
         await readJson(await fetch("/api/meetings", { method: modal.meeting ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(modal.meeting ? { ...form, id: modal.meeting.id } : form) }));
       }, modal.meeting ? "Yig‘ilish ma’lumotlari yangilandi" : "Yig‘ilish taqvimga kiritildi")} /> : null}
-      {modal?.type === "task-detail" ? (() => { const task = data.tasks.find((item) => item.id === modal.taskId); return task ? <TaskDetail key={`${task.id}-${task.progress}-${task.status}-${task.assignments.map((assignment) => `${assignment.id}:${assignment.progress}:${assignment.status}`).join(",")}`} task={task} actor={actor} assignableEmployees={assignableEmployees} onClose={() => setModal(null)} onEdit={() => setModal({ type: "task-edit", task })} onArchive={() => {
-        if (!window.confirm(`“${task.title}” topshirig‘ini arxivlaysizmi?`)) return;
+      {modal?.type === "task-detail" ? (() => { const task = data.tasks.find((item) => item.id === modal.taskId); return task ? <TaskDetail key={`${task.id}-${task.progress}-${task.status}-${task.assignments.map((assignment) => `${assignment.id}:${assignment.progress}:${assignment.status}`).join(",")}`} task={task} actor={actor} alphabet={alphabet} assignableEmployees={assignableEmployees} onClose={() => setModal(null)} onEdit={() => setModal({ type: "task-edit", task })} onArchive={() => {
+        if (!window.confirm(alphabetText(`“${task.title}” topshirig‘ini arxivlaysizmi?`, alphabet))) return;
         void run(() => patchTask(task.id, { action: "archive" }), "Topshiriq arxivlandi");
       }} onChanged={async (message) => { await refresh(); notify(message); }} onFailed={(message) => notify(message, "error")} /> : null; })() : null}
       {modal?.type === "employee" ? <EmployeeModal employee={modal.employee} roles={data.roles.filter((role) => role.active)} departments={data.departments.filter((department) => department.active)} employees={data.employees.filter((employee) => employee.active && employee.id !== modal.employee?.id)} onClose={() => setModal(null)} onSubmit={(payload) => void run(async () => { await readJson(await fetch("/api/admin/employees", { method: modal.employee ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(modal.employee ? { ...payload, id: modal.employee.id } : payload) })); }, modal.employee ? "Xodim ma’lumotlari yangilandi" : "Yangi xodim qo‘shildi")} /> : null}
@@ -463,27 +621,254 @@ async function patchTask(id: number, payload: Record<string, unknown>) {
   await readJson(await fetch("/api/tasks", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, ...payload }) }));
 }
 
-async function exportExcel(tasks: Task[], meetings: Meeting[]) {
-  const XLSX = await import("xlsx");
+function reportDateTime(value: string | Date) {
+  const key = localDateKey(value);
+  return `${key.slice(8, 10)}.${key.slice(5, 7)}.${key.slice(0, 4)} ${formatTime(value)}`;
+}
+
+function styleTableSheet(
+  XLSX: typeof import("xlsx-js-style"),
+  sheet: import("xlsx-js-style").WorkSheet,
+  rowCount: number,
+  columnCount: number,
+  statusColumn?: number,
+  priorityColumn?: number,
+) {
+  const thinBorder = {
+    top: { style: "thin", color: { rgb: "DCE4EF" } },
+    bottom: { style: "thin", color: { rgb: "DCE4EF" } },
+    left: { style: "thin", color: { rgb: "DCE4EF" } },
+    right: { style: "thin", color: { rgb: "DCE4EF" } },
+  };
+  for (let row = 0; row < rowCount; row += 1) {
+    for (let column = 0; column < columnCount; column += 1) {
+      const address = XLSX.utils.encode_cell({ r: row, c: column });
+      const cell = sheet[address];
+      if (!cell) continue;
+      if (row === 0) {
+        cell.s = {
+          font: { name: "Aptos", bold: true, color: { rgb: "FFFFFF" }, sz: 11 },
+          fill: { patternType: "solid", fgColor: { rgb: "1957D2" } },
+          alignment: { horizontal: "center", vertical: "center", wrapText: true },
+          border: thinBorder,
+        };
+      } else {
+        cell.s = {
+          font: { name: "Aptos", color: { rgb: "253047" }, sz: 10 },
+          fill: { patternType: "solid", fgColor: { rgb: row % 2 === 0 ? "F7F9FC" : "FFFFFF" } },
+          alignment: { vertical: "top", wrapText: true },
+          border: thinBorder,
+        };
+      }
+    }
+  }
+
+  const statusColors: Record<string, { background: string; text: string }> = {
+    Bajarildi: { background: "E7F6EF", text: "087A4F" },
+    [latinToCyrillic("Bajarildi")]: { background: "E7F6EF", text: "087A4F" },
+    Kechikkan: { background: "FDECEB", text: "B42318" },
+    [latinToCyrillic("Kechikkan")]: { background: "FDECEB", text: "B42318" },
+    Jarayonda: { background: "EAF1FF", text: "1957D2" },
+    [latinToCyrillic("Jarayonda")]: { background: "EAF1FF", text: "1957D2" },
+    "Ko‘rib chiqilmoqda": { background: "F0EDFF", text: "5B4BB7" },
+    [latinToCyrillic("Ko‘rib chiqilmoqda")]: { background: "F0EDFF", text: "5B4BB7" },
+    Faol: { background: "FFF4E5", text: "B35F00" },
+    [latinToCyrillic("Faol")]: { background: "FFF4E5", text: "B35F00" },
+    Davomiy: { background: "F0EDFF", text: "5B4BB7" },
+    [latinToCyrillic("Davomiy")]: { background: "F0EDFF", text: "5B4BB7" },
+  };
+  if (statusColumn !== undefined) {
+    for (let row = 1; row < rowCount; row += 1) {
+      const cell = sheet[XLSX.utils.encode_cell({ r: row, c: statusColumn })];
+      const colors = cell ? statusColors[String(cell.v)] : undefined;
+      if (cell && colors) {
+        cell.s = {
+          ...cell.s,
+          font: { name: "Aptos", bold: true, color: { rgb: colors.text }, sz: 10 },
+          fill: { patternType: "solid", fgColor: { rgb: colors.background } },
+          alignment: { horizontal: "center", vertical: "center", wrapText: true },
+        };
+      }
+    }
+  }
+
+  const priorityColors: Record<string, { background: string; text: string }> = {
+    Yuqori: { background: "FDECEB", text: "B42318" },
+    [latinToCyrillic("Yuqori")]: { background: "FDECEB", text: "B42318" },
+    "O‘rta": { background: "FFF4E5", text: "B35F00" },
+    [latinToCyrillic("O‘rta")]: { background: "FFF4E5", text: "B35F00" },
+    Oddiy: { background: "E7F6EF", text: "087A4F" },
+    [latinToCyrillic("Oddiy")]: { background: "E7F6EF", text: "087A4F" },
+  };
+  if (priorityColumn !== undefined) {
+    for (let row = 1; row < rowCount; row += 1) {
+      const cell = sheet[XLSX.utils.encode_cell({ r: row, c: priorityColumn })];
+      const colors = cell ? priorityColors[String(cell.v)] : undefined;
+      if (cell && colors) {
+        cell.s = {
+          ...cell.s,
+          font: { name: "Aptos", bold: true, color: { rgb: colors.text }, sz: 10 },
+          fill: { patternType: "solid", fgColor: { rgb: colors.background } },
+          alignment: { horizontal: "center", vertical: "center" },
+        };
+      }
+    }
+  }
+
+  sheet["!rows"] = [{ hpt: 34 }, ...Array.from({ length: Math.max(0, rowCount - 1) }, () => ({ hpt: 31 }))];
+  sheet["!autofilter"] = { ref: `A1:${XLSX.utils.encode_col(columnCount - 1)}${rowCount}` };
+  sheet["!freeze"] = { xSplit: 0, ySplit: 1, topLeftCell: "A2", activePane: "bottomLeft", state: "frozen" };
+  sheet["!sheetViews"] = [{ showGridLines: false }];
+}
+
+async function exportExcel(tasks: Task[], meetings: Meeting[], alphabet: Alphabet) {
+  const XLSX = await import("xlsx-js-style");
+  const tx = (value: string) => alphabetText(value, alphabet);
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(tasks.map((task) => ({
-    Topshiriq: task.title,
-    Ijrochilar: task.assignments.map((item) => item.name).join(", "),
-    Muddat: task.deadlineIso ? formatDateTime(task.deadlineIso) : "Belgilanmagan",
-    Holat: task.status,
-    "Bajarilish (%)": task.progress,
-    Ustuvorlik: task.priority,
-    Davomiy: task.recurring ? task.recurrence || "Ha" : "Yo‘q",
-    Fayllar: task.attachments.map((item) => item.fileName).join(", "),
-  }))), "Topshiriqlar");
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(meetings.map((meeting) => ({
-    "Yig‘ilish": meeting.title,
-    Sana: formatDateTime(meeting.startsAt),
-    Joy: meeting.place,
-    Format: meeting.format,
-    "Ishtirokchilar": meeting.participants.map((item) => item.name).join(", "),
-  }))), "Yig‘ilishlar");
-  XLSX.writeFile(workbook, `ijro-nazorati-${localDateKey()}.xlsx`);
+  workbook.Props = {
+    Title: tx("Ijro nazorati hisoboti"),
+    Subject: tx("Topshiriqlar va yig‘ilishlar bo‘yicha jamlanma"),
+    Author: "Ijro nazorati",
+    Company: tx("Avtomobil yo‘llari qo‘mitasi"),
+    CreatedDate: new Date(),
+  };
+
+  const completed = tasks.filter((task) => task.status === "Bajarildi").length;
+  const overdue = tasks.filter((task) => task.status !== "Bajarildi" && task.deadlineIso && new Date(task.deadlineIso) < new Date()).length;
+  const recurring = tasks.filter((task) => task.recurring).length;
+  const averageProgress = tasks.length ? Math.round(tasks.reduce((sum, task) => sum + task.progress, 0) / tasks.length) : 0;
+  const upcomingMeetings = meetings.filter((meeting) => new Date(meeting.startsAt) >= new Date()).length;
+  const summaryRows = [
+    [tx("IJRO NAZORATI — UMUMIY HISOBOT"), "", "", "", "", ""],
+    [tx("Hisobot shakllantirilgan vaqt"), reportDateTime(new Date()), "", "", "", ""],
+    [],
+    [tx("ASOSIY KO‘RSATKICHLAR"), "", "", "", "", ""],
+    [tx("Jami topshiriq"), tx("Bajarilgan"), tx("Kechikkan"), tx("Davomiy"), tx("O‘rtacha ijro"), tx("Kelgusi yig‘ilish")],
+    [tasks.length, completed, overdue, recurring, averageProgress / 100, upcomingMeetings],
+    [],
+    [tx("HISOBOT TARKIBI"), "", "", "", "", ""],
+    [tx("Topshiriqlar"), tx("Barcha ko‘rinadigan topshiriqlar, ijrochilar, muddatlar va fayllar")],
+    [tx("Yig‘ilishlar"), tx("Sana, vaqt, joy, format va ishtirokchilar ro‘yxati")],
+    [],
+    [tx("Izoh"), tx("Hisobot foydalanuvchining tizimdagi vakolati doirasidagi ma’lumotlardan avtomatik shakllantirildi.")],
+  ];
+  const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
+  summarySheet["!merges"] = [
+    XLSX.utils.decode_range("A1:F1"),
+    XLSX.utils.decode_range("A4:F4"),
+    XLSX.utils.decode_range("A8:F8"),
+    XLSX.utils.decode_range("B9:F9"),
+    XLSX.utils.decode_range("B10:F10"),
+    XLSX.utils.decode_range("B12:F12"),
+  ];
+  summarySheet["!cols"] = [{ wch: 23 }, { wch: 23 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 22 }];
+  summarySheet["!rows"] = [{ hpt: 38 }, { hpt: 24 }, { hpt: 10 }, { hpt: 27 }, { hpt: 32 }, { hpt: 42 }, { hpt: 10 }, { hpt: 27 }, { hpt: 30 }, { hpt: 30 }, { hpt: 10 }, { hpt: 38 }];
+  summarySheet["!sheetViews"] = [{ showGridLines: false }];
+  for (const range of ["A1", "A4", "A8"]) {
+    summarySheet[range].s = {
+      font: { name: "Aptos Display", bold: true, color: { rgb: "FFFFFF" }, sz: range === "A1" ? 18 : 11 },
+      fill: { patternType: "solid", fgColor: { rgb: range === "A1" ? "123B84" : "1957D2" } },
+      alignment: { horizontal: "left", vertical: "center" },
+    };
+  }
+  for (let column = 0; column < 6; column += 1) {
+    const header = summarySheet[XLSX.utils.encode_cell({ r: 4, c: column })];
+    const value = summarySheet[XLSX.utils.encode_cell({ r: 5, c: column })];
+    header.s = {
+      font: { name: "Aptos", bold: true, color: { rgb: "334155" }, sz: 10 },
+      fill: { patternType: "solid", fgColor: { rgb: "EAF1FF" } },
+      alignment: { horizontal: "center", vertical: "center", wrapText: true },
+      border: { bottom: { style: "thin", color: { rgb: "C7D7F4" } } },
+    };
+    value.s = {
+      font: { name: "Aptos Display", bold: true, color: { rgb: column === 2 && overdue ? "B42318" : "123B84" }, sz: 20 },
+      fill: { patternType: "solid", fgColor: { rgb: "F8FAFD" } },
+      alignment: { horizontal: "center", vertical: "center" },
+      border: { bottom: { style: "thin", color: { rgb: "DCE4EF" } } },
+    };
+  }
+  summarySheet["E6"].z = "0%";
+  for (const address of ["A2", "B2", "A9", "B9", "A10", "B10", "A12", "B12"]) {
+    if (!summarySheet[address]) continue;
+    summarySheet[address].s = {
+      font: { name: "Aptos", bold: address.startsWith("A"), color: { rgb: address.startsWith("A") ? "334155" : "667085" }, sz: 10 },
+      alignment: { vertical: "top", wrapText: true },
+    };
+  }
+  XLSX.utils.book_append_sheet(workbook, summarySheet, tx("Qisqa hisobot"));
+
+  const taskHeaders = [
+    "№", "ID", "Topshiriq nomi", "Batafsil izoh", "Topshiriq beruvchi", "Ijrochilar",
+    "Bo‘limlar", "Yaratilgan sana", "Muddat", "Holat", "Bajarilish (%)", "Ustuvorlik",
+    "Davomiy", "Takrorlanish", "Fayllar soni", "Fayl nomlari", "Telegram",
+  ].map(tx);
+  const taskRows = tasks.map((task, index) => [
+    index + 1,
+    task.id,
+    tx(task.title),
+    tx(task.description || "—"),
+    tx(task.creator.name),
+    tx(task.assignments.map((item) => item.name).join(", ") || "Ijrochi biriktirilmagan"),
+    tx([...new Set(task.assignments.map((item) => item.department).filter(Boolean))].join(", ") || "—"),
+    reportDateTime(task.createdAt),
+    task.deadlineIso ? reportDateTime(task.deadlineIso) : tx("Belgilanmagan"),
+    tx(task.status),
+    task.progress,
+    tx(task.priority),
+    tx(task.recurring ? "Ha" : "Yo‘q"),
+    tx(task.recurrence || "—"),
+    task.attachments.length,
+    task.attachments.map((item) => item.fileName).join(", ") || "—",
+    tx(task.notifyTelegram ? "Yoqilgan" : "O‘chirilgan"),
+  ]);
+  const taskSheet = XLSX.utils.aoa_to_sheet([taskHeaders, ...taskRows]);
+  taskSheet["!cols"] = [
+    { wch: 6 }, { wch: 7 }, { wch: 34 }, { wch: 42 }, { wch: 25 }, { wch: 38 },
+    { wch: 29 }, { wch: 19 }, { wch: 19 }, { wch: 19 }, { wch: 15 }, { wch: 15 },
+    { wch: 12 }, { wch: 18 }, { wch: 14 }, { wch: 30 }, { wch: 14 },
+  ];
+  styleTableSheet(XLSX, taskSheet, taskRows.length + 1, taskHeaders.length, 9, 11);
+  for (let row = 1; row <= taskRows.length; row += 1) {
+    const progressCell = taskSheet[XLSX.utils.encode_cell({ r: row, c: 10 })];
+    if (progressCell) {
+      progressCell.z = '0"%"';
+      progressCell.s = { ...progressCell.s, font: { name: "Aptos", bold: true, color: { rgb: "1957D2" } }, alignment: { horizontal: "center", vertical: "center" } };
+    }
+  }
+  XLSX.utils.book_append_sheet(workbook, taskSheet, tx("Topshiriqlar"));
+
+  const meetingHeaders = [
+    "№", "ID", "Yig‘ilish mavzusi", "Sana", "Boshlanish", "Tugash", "O‘tkazilish joyi",
+    "Format", "Ishtirokchilar", "Bo‘limlar", "Eslatma", "Telegram", "Yaratuvchi",
+  ].map(tx);
+  const meetingRows = meetings.map((meeting, index) => [
+    index + 1,
+    meeting.id,
+    tx(meeting.title),
+    reportDateTime(meeting.startsAt).slice(0, 10),
+    formatTime(meeting.startsAt),
+    meeting.endsAt ? formatTime(meeting.endsAt) : "—",
+    tx(meeting.place),
+    tx(meeting.format),
+    tx(meeting.participants.map((item) => item.name).join(", ") || "Ishtirokchi biriktirilmagan"),
+    tx([...new Set(meeting.participants.map((item) => item.department).filter(Boolean))].join(", ") || "—"),
+    tx(`${meeting.reminderMinutes} daqiqa oldin`),
+    tx(meeting.notifyTelegram ? "Yoqilgan" : "O‘chirilgan"),
+    tx(meeting.creator),
+  ]);
+  const meetingSheet = XLSX.utils.aoa_to_sheet([meetingHeaders, ...meetingRows]);
+  meetingSheet["!cols"] = [
+    { wch: 6 }, { wch: 7 }, { wch: 36 }, { wch: 14 }, { wch: 13 }, { wch: 13 },
+    { wch: 35 }, { wch: 15 }, { wch: 40 }, { wch: 28 }, { wch: 20 }, { wch: 14 }, { wch: 25 },
+  ];
+  styleTableSheet(XLSX, meetingSheet, meetingRows.length + 1, meetingHeaders.length);
+  XLSX.utils.book_append_sheet(workbook, meetingSheet, tx("Yig‘ilishlar"));
+
+  XLSX.writeFile(workbook, `ijro-nazorati-hisobot-${localDateKey()}.xlsx`, {
+    bookType: "xlsx",
+    compression: true,
+    cellStyles: true,
+  });
 }
 
 function PageIntro({ kicker, title, description, actions }: { kicker: string; title: string; description: string; actions?: ReactNode }) {
@@ -641,7 +1026,7 @@ function MeetingModal({ meeting, defaultDate, employees, onClose, onSubmit }: { 
   return <ModalFrame onClose={onClose} wide><form onSubmit={submit}><ModalHeader kicker="YIG‘ILISHLAR" title={meeting ? "Yig‘ilishni tahrirlash" : "Yig‘ilish kiritish"} subtitle="Taqvim va Telegram eslatmalari bir vaqtda yangilanadi" onClose={onClose} /><div className="modal-body"><div className="form-grid"><label className="full"><span>Yig‘ilish mavzusi *</span><input name="title" defaultValue={meeting?.title} required minLength={3} maxLength={240} /></label><label><span>Sana *</span><input type="date" name="date" min={localDateKey()} defaultValue={start.date} required /></label><label><span>Boshlanish vaqti *</span><input type="time" name="time" defaultValue={start.time} required /></label><label><span>Tugash vaqti</span><input type="time" name="endTime" defaultValue={end?.time ?? ""} /></label><label><span>O‘tkazilish joyi *</span><input name="place" defaultValue={meeting?.place} required maxLength={500} /></label><label><span>Format</span><select name="format" defaultValue={meeting?.format ?? "Oflayn"}><option>Oflayn</option><option>Onlayn</option><option>Aralash</option></select></label><label className="full"><span>Asosiy eslatma</span><select name="reminderMinutes" defaultValue={String(meeting?.reminderMinutes ?? 60)}><option value="15">15 daqiqa oldin</option><option value="30">30 daqiqa oldin</option><option value="60">1 soat oldin</option><option value="1440">1 kun oldin</option></select></label></div><PeoplePicker employees={employees} selected={selected} setSelected={setSelected} compact /><div className="option-row one"><label><input type="checkbox" name="telegram" defaultChecked={meeting?.notifyTelegram ?? true} /><span><Send size={16} /><strong>Telegram orqali eslatish</strong><small>Faqat botga ulangan ishtirokchilarga</small></span></label></div></div><div className="modal-footer"><span><CalendarClock size={15} /> Taqvim sanalari Asia/Tashkent vaqtida</span><div><button type="button" className="secondary-button" onClick={onClose}>Bekor qilish</button><button className="primary-button" disabled={!selected.length || submitting}><CalendarDays size={17} />{submitting ? "Saqlanmoqda..." : meeting ? "O‘zgarishlarni saqlash" : "Taqvimga kiritish"}</button></div></div></form></ModalFrame>;
 }
 
-function TaskDetail({ task, actor, assignableEmployees, onClose, onEdit, onArchive, onChanged, onFailed }: { task: Task; actor: Actor; assignableEmployees: Employee[]; onClose: () => void; onEdit: () => void; onArchive: () => void; onChanged: (message: string) => Promise<void>; onFailed: (message: string) => void }) {
+function TaskDetail({ task, actor, alphabet, assignableEmployees, onClose, onEdit, onArchive, onChanged, onFailed }: { task: Task; actor: Actor; alphabet: Alphabet; assignableEmployees: Employee[]; onClose: () => void; onEdit: () => void; onArchive: () => void; onChanged: (message: string) => Promise<void>; onFailed: (message: string) => void }) {
   const ownAssignment = task.assignments.find((item) => item.employeeId === actor.id);
   const canUpdate = Boolean(ownAssignment || actor.permissions.canUpdateAnyTask);
   const canEdit = task.creator.id === actor.id || actor.permissions.canUpdateAnyTask;
@@ -673,7 +1058,7 @@ function TaskDetail({ task, actor, assignableEmployees, onClose, onEdit, onArchi
         </article>
         <article className="detail-section">
           <div className="detail-heading"><h3><Paperclip size={17} /> Biriktirilgan fayllar</h3><label className="compact-upload"><UploadCloud size={15} /> Fayl qo‘shish<input type="file" disabled={!canUpdate || busy} onChange={(event) => { const file = event.target.files?.[0]; event.currentTarget.value = ""; if (!file) return; void perform(async () => { const upload = new FormData(); upload.append("taskId", String(task.id)); upload.append("file", file); await readJson(await fetch("/api/files", { method: "POST", body: upload })); }, "Fayl yuklandi"); }} /></label></div>
-          <div className="attachment-list">{task.attachments.map((file) => <div className="attachment-row" key={file.id}><a href={`/api/files?id=${file.id}`}><FileText size={17} /><span><strong>{file.fileName}</strong><small>{humanSize(file.size)}</small></span><Download size={15} /></a>{actor.permissions.canUpdateAnyTask || file.uploadedByEmployeeId === actor.id ? <button className="icon-button attachment-delete" disabled={busy} aria-label={`${file.fileName} faylini o‘chirish`} onClick={() => { if (!window.confirm(`“${file.fileName}” faylini o‘chirasizmi?`)) return; void perform(async () => { await readJson(await fetch(`/api/files?id=${file.id}`, { method: "DELETE" })); }, "Fayl o‘chirildi"); }}><Trash2 size={15} /></button> : null}</div>)}{task.attachments.length === 0 ? <EmptyMini text="Fayl biriktirilmagan" /> : null}</div>
+          <div className="attachment-list">{task.attachments.map((file) => <div className="attachment-row" key={file.id}><a href={`/api/files?id=${file.id}`}><FileText size={17} /><span><strong>{file.fileName}</strong><small>{humanSize(file.size)}</small></span><Download size={15} /></a>{actor.permissions.canUpdateAnyTask || file.uploadedByEmployeeId === actor.id ? <button className="icon-button attachment-delete" disabled={busy} aria-label={`${file.fileName} faylini o‘chirish`} onClick={() => { if (!window.confirm(alphabetText(`“${file.fileName}” faylini o‘chirasizmi?`, alphabet))) return; void perform(async () => { await readJson(await fetch(`/api/files?id=${file.id}`, { method: "DELETE" })); }, "Fayl o‘chirildi"); }}><Trash2 size={15} /></button> : null}</div>)}{task.attachments.length === 0 ? <EmptyMini text="Fayl biriktirilmagan" /> : null}</div>
         </article>
         {canUpdate ? <article className="detail-section progress-editor"><h3><SlidersHorizontal size={17} /> Ijro holatini yangilash</h3><div className="form-grid three"><label><span>Bajarilish: {progress}%</span><input type="range" min="0" max="100" step="1" value={progress} onChange={(event) => setProgress(Number(event.target.value))} /></label><label><span>Holat</span><select value={status} onChange={(event) => setStatus(event.target.value)}><option>Jarayonda</option><option>Ko‘rib chiqilmoqda</option><option>Kechikkan</option><option>Bajarildi</option></select></label><button className="primary-button align-end" disabled={busy} onClick={() => void perform(() => patchTask(task.id, { action: "progress", progress, status }), "Ijro holati yangilandi")}><Save size={16} /> Saqlash</button></div></article> : null}
         {actor.permissions.canCreateTask && forwardCandidates.length ? <article className="detail-section forward-section"><h3><Send size={17} /> Topshiriqni keyingi ijrochiga yo‘naltirish</h3><PeoplePicker employees={forwardCandidates} selected={forwardIds} setSelected={setForwardIds} compact /><label><span>Yo‘naltirish izohi</span><textarea id={`forward-note-${task.id}`} rows={2} placeholder="Keyingi ijrochiga ko‘rsatma" /></label><button className="primary-button" disabled={!forwardIds.length || busy} onClick={() => { const note = (document.getElementById(`forward-note-${task.id}`) as HTMLTextAreaElement | null)?.value ?? ""; void perform(() => patchTask(task.id, { action: "forward", assigneeIds: forwardIds, note }), "Topshiriq yo‘naltirildi"); }}><Send size={16} /> Yo‘naltirish</button></article> : null}
