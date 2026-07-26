@@ -15,7 +15,9 @@ eslatmalarini boshqaruvchi to‘liq veb-ilova.
 - bajarilgan davomiy topshiriqning keyingi davrini avtomatik yaratish;
 - yig‘ilishlar taqvimi, tahrirlash, bekor qilish va ishtirokchilar;
 - Telegram bot orqali topshiriq va yig‘ilish eslatmalari;
-- Excel eksport, audit jurnali va bo‘limlar kesimidagi hisobotlar;
+- butun interfeysni Lotin yoki Кирилл alifbosida ko‘rsatish va tanlovni saqlash;
+- uch varaqli, rangli va filtrlanuvchi professional Excel hisoboti;
+- audit jurnali va bo‘limlar kesimidagi hisobotlar;
 - moslashuvchan desktop, planshet va mobil interfeys.
 
 ## Texnologiyalar
