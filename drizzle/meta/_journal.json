@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1784403025204,
+      "tag": "0000_ambitious_overlord",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1784442323770,
+      "tag": "0001_small_bedlam",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1784442508732,
+      "tag": "0002_outstanding_ser_duncan",
+      "breakpoints": true
+    }
+  ]
+}
