@@ -415,6 +415,13 @@ tbody tr:last-child td { border-bottom: 0; }
 .demo-account-list > button > svg { color: #9aa4b2; }
 .demo-warning { display: flex; align-items: flex-start; gap: 8px; margin-top: 11px; padding: 10px; border: 1px solid #f0d8ad; border-radius: 7px; color: #a65c00; background: #fff9ee; }.demo-warning svg { flex: 0 0 auto; }.demo-warning strong,.demo-warning small { display: block; }.demo-warning strong { font-size: 8px; }.demo-warning small { margin-top: 3px; color: #8c7452; font-size: 7px; line-height: 1.4; }
 .role-access-card { width: calc(100% - 32px); min-height: 54px; display: flex; align-items: center; gap: 9px; margin: auto 16px 13px; padding: 10px 12px; border: 1px solid #d9e3f4; border-radius: 9px; color: var(--blue-dark); background: #f6f9ff; }.role-access-card > div { min-width: 0; }.role-access-card strong,.role-access-card span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.role-access-card strong { font-size: 9px; }.role-access-card span { margin-top: 3px; color: #718096; font-size: 7px; }
+.alphabet-switcher { width: calc(100% - 32px); margin: auto 16px 10px; padding: 8px; border: 1px solid #d9e3f4; border-radius: 10px; background: #f8faff; }
+.alphabet-switcher > span { display: block; margin: 0 3px 6px; color: #7b8799; font-size: 8px; font-weight: 750; letter-spacing: .11em; text-transform: uppercase; }
+.alphabet-switcher > div { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; border-radius: 8px; background: #e9eef7; }
+.alphabet-switcher button { height: 30px; border: 0; border-radius: 6px; color: #667085; background: transparent; cursor: pointer; font-size: 10px; font-weight: 650; transition: 140ms ease-out; }
+.alphabet-switcher button:hover { color: var(--blue); }
+.alphabet-switcher button.active { color: var(--blue-dark); background: #fff; box-shadow: 0 2px 7px rgba(24,58,116,.13); }
+.role-access-card { margin: 0 16px 13px; }
 .profile-logout { width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid transparent; border-radius: 7px; color: #7f8998; background: transparent; cursor: pointer; }.profile-logout:hover { border-color: #f0cfcc; color: var(--red); background: #fff5f4; }
 
 @media (max-width: 1080px) {
